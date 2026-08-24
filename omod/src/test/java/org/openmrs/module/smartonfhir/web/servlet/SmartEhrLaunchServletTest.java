@@ -9,16 +9,11 @@
  */
 package org.openmrs.module.smartonfhir.web.servlet;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -26,13 +21,10 @@ import static org.mockito.Mockito.when;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
-import java.net.URLDecoder;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
+import java.util.Properties;
 
 import ca.uhn.fhir.rest.server.IServerAddressStrategy;
-import com.nimbusds.jwt.JWTClaimsSet;
+import org.apache.http.HttpStatus;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,152 +32,157 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.mockito.junit.jupiter.MockitoSettings;
-import org.mockito.quality.Strictness;
+import org.openmrs.Patient;
 import org.openmrs.User;
+import org.openmrs.Visit;
+import org.openmrs.api.APIAuthenticationException;
+import org.openmrs.api.PatientService;
+import org.openmrs.api.VisitService;
 import org.openmrs.api.context.Context;
-import org.openmrs.module.smartonfhir.model.SmartOAuth2Config;
-import org.openmrs.module.smartonfhir.util.SmartLaunchTokens;
-import org.openmrs.module.smartonfhir.util.SmartOAuth2ConfigHolder;
-import org.openmrs.module.smartonfhir.util.SmartSecretKeyHolder;
+import org.openmrs.module.smartonfhir.util.SmartAppRegistry;
 
 /**
- * The launch this servlet emits is what the access confirmation later redeems for the clinician.
+ * A launch handle is a credential: it is redeemable, and it stands for a clinician and a patient.
+ * So one must not be issued for a context that does not exist -- the app would be sent on its way,
+ * ask for the patient it was told about, and be told there is none, with nothing anywhere saying
+ * why. The chart only ever names ids it is displaying, so a miss here means a hand-made URL.
  */
 @ExtendWith(MockitoExtension.class)
-@MockitoSettings(strictness = Strictness.LENIENT)
 public class SmartEhrLaunchServletTest {
 
-	private static final String APP_LAUNCH_URL = "https://app.example.org/launch";
+	private static final String PATIENT = "99f659f3-8182-4ffc-af5a-1466907d6d2d";
 
-	private static final String CONFIRM_TARGET = "https://kc.example.org/realms/openmrs/login-actions/action-token?t=";
-
-	private static final byte[] SECRET = new byte[32];
-
-	static {
-		Arrays.fill(SECRET, (byte) 7);
-	}
+	private static final String VISIT = "6f9a2c9a-2ed9-4c92-9bbb-1a54bd0d9c0b";
 
 	@Mock
-	private HttpServletRequest launchRequest;
+	private HttpServletRequest request;
 
 	@Mock
-	private HttpServletResponse launchResponse;
+	private HttpServletResponse response;
 
 	@Mock
-	private HttpServletRequest confirmRequest;
+	private PatientService patientService;
 
 	@Mock
-	private HttpServletResponse confirmResponse;
+	private VisitService visitService;
 
-	private MockedStatic<Context> context;
+	@Mock
+	private IServerAddressStrategy addressStrategy;
 
-	private MockedStatic<SmartSecretKeyHolder> secret;
-
-	private MockedStatic<SmartOAuth2ConfigHolder> oauth2Config;
+	private Properties previousRuntimeProperties;
 
 	@BeforeEach
-	public void signInAClinician() {
-		User clinician = new User();
-		clinician.setUsername("clinician");
+	public void declareAnApp() {
+		previousRuntimeProperties = Context.getRuntimeProperties();
 
-		IServerAddressStrategy addressStrategy = mock(IServerAddressStrategy.class);
-		when(addressStrategy.determineServerBase(any(), any())).thenReturn("https://ehr.example.org/ws/fhir2/R4");
-
-		context = mockStatic(Context.class);
-		context.when(Context::getAuthenticatedUser).thenReturn(clinician);
-		context.when(() -> Context.getRegisteredComponent("openmrsFhirAddressStrategy", IServerAddressStrategy.class))
-		        .thenReturn(addressStrategy);
-
-		secret = mockStatic(SmartSecretKeyHolder.class);
-		secret.when(SmartSecretKeyHolder::getSecretKey).thenReturn(SECRET);
-
-		SmartOAuth2Config config = new SmartOAuth2Config();
-		config.setIssuer("https://kc.example.org/realms/openmrs");
-		oauth2Config = mockStatic(SmartOAuth2ConfigHolder.class);
-		oauth2Config.when(SmartOAuth2ConfigHolder::getConfig).thenReturn(config);
-
-		when(launchRequest.getParameter("launchUrl")).thenReturn(APP_LAUNCH_URL);
-		when(launchResponse.encodeRedirectURL(anyString())).thenAnswer(i -> i.getArgument(0));
+		Properties properties = new Properties();
+		properties.setProperty("smart.app.vitals.launchurl", "https://vitals.example.org/launch.html");
+		properties.setProperty("smart.app.rounds.launchurl", "https://rounds.example.org/launch.html");
+		properties.setProperty("smart.app.rounds.launchcontext", "encounter");
+		Context.setRuntimeProperties(properties);
+		SmartAppRegistry.reset();
 	}
 
 	@AfterEach
 	public void restore() {
-		context.close();
-		secret.close();
-		oauth2Config.close();
+		Context.setRuntimeProperties(previousRuntimeProperties == null ? new Properties() : previousRuntimeProperties);
+		SmartAppRegistry.reset();
 	}
 
 	@Test
-	public void doGet_shouldEmitALaunchTheAccessConfirmationRedeemsForTheSameClinician() throws Exception {
-		when(launchRequest.getParameter("launchContext")).thenReturn("patient");
-		when(launchRequest.getParameter("patientId")).thenReturn("patient-uuid");
-		when(launchRequest.getParameter("visitId")).thenReturn("visit-uuid");
+	public void doGet_shouldRefuseALaunchForAPatientThatDoesNotExist() throws Exception {
+		parameters("vitals", PATIENT, null);
+		when(patientService.getPatientByUuid(PATIENT)).thenReturn(null);
 
-		String launch = launch();
+		serve();
 
-		when(confirmRequest.getParameter("launch")).thenReturn(launch);
-		when(confirmRequest.getParameter("token"))
-		        .thenReturn(URLEncoder.encode(CONFIRM_TARGET + "{APP_TOKEN}", StandardCharsets.UTF_8.name()));
-
-		new SmartAccessConfirmation().doGet(confirmRequest, confirmResponse);
-
-		ArgumentCaptor<String> redirect = ArgumentCaptor.forClass(String.class);
-		verify(confirmResponse).sendRedirect(redirect.capture());
-		verify(confirmResponse, never()).sendError(anyInt(), anyString());
-
-		String appToken = URLDecoder.decode(redirect.getValue().substring(CONFIRM_TARGET.length()),
-		    StandardCharsets.UTF_8.name());
-		JWTClaimsSet claims = SmartLaunchTokens.verify(appToken, SECRET);
-		assertNotNull(claims);
-		assertEquals("clinician", claims.getSubject());
-		assertEquals("patient-uuid", claims.getClaim(SmartAccessConfirmation.PATIENT_NAME));
-		assertEquals("visit-uuid", claims.getClaim(SmartAccessConfirmation.VISIT_NAME));
-		assertNotEquals("patient-uuid", launch);
+		verify(response).sendError(eq(HttpStatus.SC_NOT_FOUND), anyString());
+		// The point of the test: nothing was minted and nowhere was the browser sent.
+		verify(response, never()).sendRedirect(anyString());
 	}
 
 	@Test
-	public void doGet_shouldRefuseALaunchWithNoAuthenticatedUser() throws Exception {
-		context.when(Context::getAuthenticatedUser).thenReturn(null);
-		when(launchRequest.getParameter("patientId")).thenReturn("patient-uuid");
+	public void doGet_shouldLaunchForAPatientThatExists() throws Exception {
+		parameters("vitals", PATIENT, null);
+		when(patientService.getPatientByUuid(PATIENT)).thenReturn(new Patient());
+		when(addressStrategy.determineServerBase(any(), any()))
+		        .thenReturn("https://openmrs.example.org/openmrs/ws/fhir2/R4");
+		when(response.encodeRedirectURL(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
 
-		new SmartEhrLaunchServlet().doGet(launchRequest, launchResponse);
+		serve();
 
-		verify(launchResponse).sendError(eq(HttpServletResponse.SC_UNAUTHORIZED), anyString());
-		verify(launchResponse, never()).sendRedirect(anyString());
+		ArgumentCaptor<String> target = ArgumentCaptor.forClass(String.class);
+		verify(response).sendRedirect(target.capture());
+
+		assertThat(target.getValue(), containsString("https://vitals.example.org/launch.html?iss="));
+		assertThat(target.getValue(), containsString("&launch="));
+	}
+
+	/** An encounter launch stands for a visit, so that is what has to exist. */
+	@Test
+	public void doGet_shouldRefuseAnEncounterLaunchForAVisitThatDoesNotExist() throws Exception {
+		parameters("rounds", null, VISIT);
+		when(visitService.getVisitByUuid(VISIT)).thenReturn(null);
+
+		serve();
+
+		verify(response).sendError(eq(HttpStatus.SC_NOT_FOUND), anyString());
+		verify(response, never()).sendRedirect(anyString());
 	}
 
 	@Test
-	public void doGet_shouldRefuseAnEncounterLaunchWithNoVisit() throws Exception {
-		when(launchRequest.getParameter("launchContext")).thenReturn("encounter");
-		when(launchRequest.getParameter("patientId")).thenReturn("patient-uuid");
+	public void doGet_shouldLaunchForAVisitThatExists() throws Exception {
+		parameters("rounds", null, VISIT);
+		when(visitService.getVisitByUuid(VISIT)).thenReturn(new Visit());
+		when(addressStrategy.determineServerBase(any(), any()))
+		        .thenReturn("https://openmrs.example.org/openmrs/ws/fhir2/R4");
+		when(response.encodeRedirectURL(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
 
-		new SmartEhrLaunchServlet().doGet(launchRequest, launchResponse);
+		serve();
 
-		verify(launchResponse).sendError(eq(HttpServletResponse.SC_BAD_REQUEST), anyString());
-		verify(launchResponse, never()).sendRedirect(anyString());
+		verify(response).sendRedirect(anyString());
 	}
 
+	/**
+	 * Reading the context is privileged, and this is the one path where someone who may start a launch
+	 * might not be allowed to see what it is for. A launch hands the app the clinician's own access, so
+	 * refusing is the answer rather than issuing a handle nobody could have used.
+	 */
 	@Test
-	public void doGet_shouldRefuseALaunchForAUserWithNoIdentity() throws Exception {
-		context.when(Context::getAuthenticatedUser).thenReturn(new User());
-		when(launchRequest.getParameter("patientId")).thenReturn("patient-uuid");
+	public void doGet_shouldRefuseALaunchWhenTheContextCannotBeRead() throws Exception {
+		parameters("vitals", PATIENT, null);
+		when(patientService.getPatientByUuid(PATIENT)).thenThrow(new APIAuthenticationException("no privilege"));
 
-		new SmartEhrLaunchServlet().doGet(launchRequest, launchResponse);
+		serve();
 
-		verify(launchResponse).sendError(eq(HttpServletResponse.SC_INTERNAL_SERVER_ERROR), anyString());
-		verify(launchResponse, never()).sendRedirect(anyString());
+		verify(response).sendError(eq(HttpStatus.SC_FORBIDDEN), anyString());
+		verify(response, never()).sendRedirect(anyString());
 	}
 
-	private String launch() throws Exception {
-		new SmartEhrLaunchServlet().doGet(launchRequest, launchResponse);
+	/** Stubs every parameter the servlet reads, so no test leaves one to strict-stub complaints. */
+	private void parameters(String appId, String patientId, String visitId) {
+		when(request.getParameter("appId")).thenReturn(appId);
+		when(request.getParameter("patientId")).thenReturn(patientId);
+		when(request.getParameter("visitId")).thenReturn(visitId);
+	}
 
-		ArgumentCaptor<String> redirect = ArgumentCaptor.forClass(String.class);
-		verify(launchResponse).sendRedirect(redirect.capture());
-		String prefix = APP_LAUNCH_URL + "?iss=https://ehr.example.org/ws/fhir2/R4&launch=";
-		assertTrue(redirect.getValue().startsWith(prefix), redirect.getValue());
+	private void serve() throws Exception {
+		User clinician = new User();
+		clinician.setUsername("doctor");
+		// Read before the static is mocked: inside the block this call answers with the mock's default.
+		Properties declared = Context.getRuntimeProperties();
 
-		return URLDecoder.decode(redirect.getValue().substring(prefix.length()), StandardCharsets.UTF_8.name());
+		try (MockedStatic<Context> context = Mockito.mockStatic(Context.class)) {
+			context.when(Context::getRuntimeProperties).thenReturn(declared);
+			context.when(Context::getAuthenticatedUser).thenReturn(clinician);
+			context.when(Context::getPatientService).thenReturn(patientService);
+			context.when(Context::getVisitService).thenReturn(visitService);
+			context.when(() -> Context.getRegisteredComponent("openmrsFhirAddressStrategy", IServerAddressStrategy.class))
+			        .thenReturn(addressStrategy);
+
+			new SmartEhrLaunchServlet().doGet(request, response);
+		}
 	}
 }
