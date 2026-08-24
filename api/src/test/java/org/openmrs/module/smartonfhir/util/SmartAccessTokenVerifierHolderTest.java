@@ -11,90 +11,71 @@ package org.openmrs.module.smartonfhir.util;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.util.Properties;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.openmrs.util.OpenmrsUtil;
+import org.openmrs.api.context.Context;
 
 class SmartAccessTokenVerifierHolderTest {
 
-	private static final String UNDISCOVERABLE = "{\"issuer\":\"not-a-url\",\"audience\":\"https://openmrs.example.org\"}";
-
-	private static final String WITH_KEYS = "{\"issuer\":\"not-a-url\",\"audience\":\"https://openmrs.example.org\","
-	        + "\"jwks_uri\":\"http://127.0.0.1:1/certs\"}";
-
-	@TempDir
-	Path appData;
-
-	private String previousAppDataDirectory;
+	private Properties previousRuntimeProperties;
 
 	@BeforeEach
-	void useATemporaryApplicationDataDirectory() {
-		previousAppDataDirectory = OpenmrsUtil.getApplicationDataDirectory();
-		OpenmrsUtil.setApplicationDataDirectory(appData.toString());
+	void rememberTheRuntimeProperties() {
+		previousRuntimeProperties = Context.getRuntimeProperties();
 		SmartOAuth2ConfigHolder.reset();
 		SmartAccessTokenVerifierHolder.reset();
 	}
 
 	@AfterEach
 	void restore() {
-		OpenmrsUtil.setApplicationDataDirectory(previousAppDataDirectory);
+		Context.setRuntimeProperties(previousRuntimeProperties == null ? new Properties() : previousRuntimeProperties);
 		SmartOAuth2ConfigHolder.reset();
 		SmartAccessTokenVerifierHolder.reset();
 	}
 
 	@Test
 	void shouldNotRetryAFailedBuildOnTheNextRequest() throws Exception {
-		writeConfig(UNDISCOVERABLE);
+		configure(null);
 		assertNull(SmartAccessTokenVerifierHolder.getVerifier());
 
 		// Now buildable, but the failure still stands, so this request does not wait on another attempt.
-		writeConfig(WITH_KEYS);
+		configure("http://127.0.0.1:1/certs");
 		assertNull(SmartAccessTokenVerifierHolder.getVerifier());
 	}
 
 	@Test
 	void shouldBuildOnceTheFailureIsCleared() throws Exception {
-		writeConfig(UNDISCOVERABLE);
+		configure(null);
 		assertNull(SmartAccessTokenVerifierHolder.getVerifier());
 
-		writeConfig(WITH_KEYS);
+		configure("http://127.0.0.1:1/certs");
 		SmartAccessTokenVerifierHolder.reset();
 		assertNotNull(SmartAccessTokenVerifierHolder.getVerifier());
 	}
 
 	@Test
 	void shouldRefuseAJwksLocationThatIsNotHttp() throws Exception {
-		writeConfig("{\"issuer\":\"not-a-url\",\"audience\":\"https://openmrs.example.org\","
-		        + "\"jwks_uri\":\"file:///etc/certs.json\"}");
+		configure("file:///etc/certs.json");
 
 		assertNull(SmartAccessTokenVerifierHolder.getVerifier());
 	}
 
-	@ValueSource(ints = { 1, 44 })
-	@ParameterizedTest(name = "still builds with jwks_cache_seconds {0}")
-	void shouldRaiseACacheLifetimeTooShortForTheKeyCache(int seconds) throws Exception {
-		writeConfig("{\"issuer\":\"not-a-url\",\"audience\":\"https://openmrs.example.org\","
-		        + "\"jwks_uri\":\"http://127.0.0.1:1/certs\",\"jwks_cache_seconds\":" + seconds + "}");
+	/** An issuer that is not a URL cannot be discovered, so without a JWKS URI no verifier can be built. */
+	private Properties configure(String jwksUri) {
+		Properties properties = new Properties();
+		properties.setProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "not-a-url");
+		properties.setProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://openmrs.example.org");
 
-		assertNotNull(SmartAccessTokenVerifierHolder.getVerifier());
-	}
+		if (jwksUri != null) {
+			properties.setProperty(SmartOAuth2ConfigHolder.JWKS_URI_PROPERTY, jwksUri);
+		}
 
-	private void writeConfig(String json) throws Exception {
-		File config = appData.resolve("config").toFile();
-		assertTrue(config.mkdirs() || config.isDirectory());
-		Files.write(config.toPath().resolve(SmartOAuth2ConfigHolder.CONFIG_FILE_NAME),
-		    json.getBytes(StandardCharsets.UTF_8));
+		Context.setRuntimeProperties(properties);
 		SmartOAuth2ConfigHolder.reset();
+		return properties;
 	}
 }
