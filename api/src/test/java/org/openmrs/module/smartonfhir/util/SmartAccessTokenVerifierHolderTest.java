@@ -17,6 +17,8 @@ import java.util.Properties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmrs.api.context.Context;
 
 class SmartAccessTokenVerifierHolderTest {
@@ -64,8 +66,18 @@ class SmartAccessTokenVerifierHolderTest {
 		assertNull(SmartAccessTokenVerifierHolder.getVerifier());
 	}
 
-	/** An issuer that is not a URL cannot be discovered, so without a JWKS URI no verifier can be built. */
-	private Properties configure(String jwksUri) {
+	@ValueSource(ints = { 1, 44 })
+	@ParameterizedTest(name = "still builds with a JWKS cache of {0} seconds")
+	void shouldRaiseACacheLifetimeTooShortForTheKeyCache(int seconds) throws Exception {
+		configure("http://127.0.0.1:1/certs", SmartOAuth2ConfigHolder.JWKS_CACHE_PROPERTY, String.valueOf(seconds));
+
+		assertNotNull(SmartAccessTokenVerifierHolder.getVerifier());
+	}
+
+	/**
+	 * An issuer that is not a URL cannot be discovered, so without a JWKS URI no verifier can be built.
+	 */
+	private void configure(String jwksUri, String... extraProperties) {
 		Properties properties = new Properties();
 		properties.setProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "not-a-url");
 		properties.setProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://openmrs.example.org");
@@ -74,8 +86,11 @@ class SmartAccessTokenVerifierHolderTest {
 			properties.setProperty(SmartOAuth2ConfigHolder.JWKS_URI_PROPERTY, jwksUri);
 		}
 
+		for (int i = 0; i < extraProperties.length; i += 2) {
+			properties.setProperty(extraProperties[i], extraProperties[i + 1]);
+		}
+
 		Context.setRuntimeProperties(properties);
 		SmartOAuth2ConfigHolder.reset();
-		return properties;
 	}
 }

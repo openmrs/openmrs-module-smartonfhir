@@ -133,8 +133,8 @@ public class SmartAccessTokenVerifierHolder {
 		long configured = configuredSeconds * 1000L;
 
 		if (configured < minimum) {
-			log.warn("jwks_cache_seconds is {}, shorter than the {} seconds the key cache needs; using {}",
-			    configuredSeconds, minimum / 1000, minimum / 1000);
+			log.warn("{} is {}, shorter than the {} seconds the key cache needs; using {}",
+			    SmartOAuth2ConfigHolder.JWKS_CACHE_PROPERTY, configuredSeconds, minimum / 1000, minimum / 1000);
 			return minimum;
 		}
 
