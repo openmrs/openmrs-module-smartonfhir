@@ -205,6 +205,23 @@ public class SmartAppServiceImplTest extends BaseModuleContextSensitiveTest {
 		assertTrue(thrown.getMessage().contains("already registered"), thrown.getMessage());
 	}
 
+	/**
+	 * Core's OpenmrsObjectSaveHandler trims it, so the launch redirect gets no space that makes it
+	 * relative.
+	 */
+	@Test
+	public void saveSmartApp_shouldStoreTheLaunchUrlTrimmedOnRegistrationAndEdit() {
+		SmartApp app = usable("Growth Chart");
+		app.setLaunchUrl(" https://growth.example.org/launch.html\t ");
+		SmartApp saved = service.saveSmartApp(app);
+		assertEquals("https://growth.example.org/launch.html", reload(saved.getUuid()).getLaunchUrl());
+
+		SmartApp edited = service.getSmartAppByUuid(REGISTERED_UUID);
+		edited.setLaunchUrl("  https://vitals.example.org/v2/launch.html ");
+		service.saveSmartApp(edited);
+		assertEquals("https://vitals.example.org/v2/launch.html", reload(REGISTERED_UUID).getLaunchUrl());
+	}
+
 	@Test
 	public void saveSmartApp_shouldLetAnAppKeepItsOwnNameWhenEdited() {
 		SmartApp app = service.getSmartAppByUuid(REGISTERED_UUID);
