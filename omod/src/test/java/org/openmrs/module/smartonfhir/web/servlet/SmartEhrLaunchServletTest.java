@@ -16,6 +16,7 @@ import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -69,6 +70,8 @@ public class SmartEhrLaunchServletTest {
 	private static final String PATIENT = "99f659f3-8182-4ffc-af5a-1466907d6d2d";
 
 	private static final String VISIT = "6f9a2c9a-2ed9-4c92-9bbb-1a54bd0d9c0b";
+
+	private static final String OTHER_PATIENT = "0b6e2c38-3a3c-4c1e-9f6e-2b8f0f4e7d11";
 
 	private static final String CONFIRM_TARGET = "https://kc.example.org/realms/openmrs/login-actions/action-token?t=";
 
@@ -189,7 +192,7 @@ public class SmartEhrLaunchServletTest {
 	@Test
 	public void doGet_shouldLaunchForAVisitThatExists() throws Exception {
 		parameters("rounds", null, VISIT);
-		when(visitService.getVisitByUuid(VISIT)).thenReturn(new Visit());
+		when(visitService.getVisitByUuid(VISIT)).thenReturn(visitOf(PATIENT));
 		when(addressStrategy.determineServerBase(any(), any()))
 		        .thenReturn("https://openmrs.example.org/openmrs/ws/fhir2/R4");
 		when(response.encodeRedirectURL(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
@@ -197,6 +200,31 @@ public class SmartEhrLaunchServletTest {
 		serve();
 
 		verify(response).sendRedirect(anyString());
+	}
+
+	@Test
+	public void doGet_shouldLaunchForAVisitOfThePatientNamed() throws Exception {
+		parameters("rounds", PATIENT, VISIT);
+		when(visitService.getVisitByUuid(VISIT)).thenReturn(visitOf(PATIENT));
+		when(addressStrategy.determineServerBase(any(), any()))
+		        .thenReturn("https://openmrs.example.org/openmrs/ws/fhir2/R4");
+		when(response.encodeRedirectURL(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+
+		serve();
+
+		verify(response).sendRedirect(anyString());
+	}
+
+	/** The chart the clinician launched from names the patient, so the app must not open on another. */
+	@Test
+	public void doGet_shouldRefuseAnEncounterLaunchForAVisitOfAnotherPatient() throws Exception {
+		parameters("rounds", PATIENT, VISIT);
+		when(visitService.getVisitByUuid(VISIT)).thenReturn(visitOf(OTHER_PATIENT));
+
+		serve();
+
+		verify(response).sendError(eq(HttpStatus.SC_BAD_REQUEST), anyString());
+		verify(response, never()).sendRedirect(anyString());
 	}
 
 	/**
@@ -214,10 +242,33 @@ public class SmartEhrLaunchServletTest {
 		verify(response, never()).sendRedirect(anyString());
 	}
 
+	/** The patient an encounter app is given is the visit's own, which the request need not name. */
 	@Test
 	public void doGet_shouldEmitALaunchTheAccessConfirmationRedeemsForTheSameClinician() throws Exception {
+		parameters("rounds", null, VISIT);
+		when(visitService.getVisitByUuid(VISIT)).thenReturn(visitOf(PATIENT));
+
+		JWTClaimsSet claims = launchAndRedeem("https://rounds.example.org/launch.html");
+
+		assertEquals("doctor", claims.getSubject());
+		assertEquals(PATIENT, claims.getClaim(SmartAccessConfirmation.PATIENT_NAME));
+		assertEquals(VISIT, claims.getClaim(SmartAccessConfirmation.VISIT_NAME));
+	}
+
+	/** A patient app's launch resolves no visit, so a visitId sent with it must not reach the token. */
+	@Test
+	public void doGet_shouldLeaveAVisitOutOfAPatientLaunch() throws Exception {
 		parameters("vitals", PATIENT, VISIT);
 		when(patientService.getPatientByUuid(PATIENT)).thenReturn(new Patient());
+
+		JWTClaimsSet claims = launchAndRedeem("https://vitals.example.org/launch.html");
+
+		assertEquals(PATIENT, claims.getClaim(SmartAccessConfirmation.PATIENT_NAME));
+		assertNull(claims.getClaim(SmartAccessConfirmation.VISIT_NAME));
+	}
+
+	/** Launches through the servlet, then redeems the handle as the access confirmation would. */
+	private JWTClaimsSet launchAndRedeem(String appLaunchUrl) throws Exception {
 		when(addressStrategy.determineServerBase(any(), any()))
 		        .thenReturn("https://openmrs.example.org/openmrs/ws/fhir2/R4");
 		when(response.encodeRedirectURL(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
@@ -234,11 +285,12 @@ public class SmartEhrLaunchServletTest {
 
 			ArgumentCaptor<String> target = ArgumentCaptor.forClass(String.class);
 			verify(response).sendRedirect(target.capture());
-			String prefix = "https://vitals.example.org/launch.html?iss="
+			String prefix = appLaunchUrl + "?iss="
 			        + URLEncoder.encode("https://openmrs.example.org/openmrs/ws/fhir2/R4", StandardCharsets.UTF_8.name())
 			        + "&launch=";
 			assertTrue(target.getValue().startsWith(prefix), target.getValue());
 			String launch = URLDecoder.decode(target.getValue().substring(prefix.length()), StandardCharsets.UTF_8.name());
+			assertNotEquals(PATIENT, launch);
 
 			when(confirmRequest.getParameter("launch")).thenReturn(launch);
 			when(confirmRequest.getParameter("token"))
@@ -257,10 +309,7 @@ public class SmartEhrLaunchServletTest {
 			    StandardCharsets.UTF_8.name());
 			JWTClaimsSet claims = SmartLaunchTokens.verify(appToken, SECRET);
 			assertNotNull(claims);
-			assertEquals("doctor", claims.getSubject());
-			assertEquals(PATIENT, claims.getClaim(SmartAccessConfirmation.PATIENT_NAME));
-			assertEquals(VISIT, claims.getClaim(SmartAccessConfirmation.VISIT_NAME));
-			assertNotEquals(PATIENT, launch);
+			return claims;
 		}
 	}
 
@@ -342,6 +391,14 @@ public class SmartEhrLaunchServletTest {
 
 		verify(response).sendError(eq(HttpStatus.SC_FORBIDDEN), anyString());
 		verify(response, never()).sendRedirect(anyString());
+	}
+
+	private Visit visitOf(String patientUuid) {
+		Patient patient = new Patient();
+		patient.setUuid(patientUuid);
+		Visit visit = new Visit();
+		visit.setPatient(patient);
+		return visit;
 	}
 
 	/** Stubs every parameter the servlet reads, so no test leaves one to strict-stub complaints. */

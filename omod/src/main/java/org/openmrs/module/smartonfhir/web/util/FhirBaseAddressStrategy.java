@@ -35,8 +35,7 @@ public class FhirBaseAddressStrategy {
 			return baseUrl;
 		}
 
-		String fhirVersion = request.getParameter("fhirVersion");
-
-		return baseUrl + (fhirVersion == null ? DEFAULT_FHIR_VERSION : fhirVersion);
+		// fhir2 serves only R3 and R4, and anything else would send the clinician's token to another path.
+		return baseUrl + ("R3".equals(request.getParameter("fhirVersion")) ? "R3" : DEFAULT_FHIR_VERSION);
 	}
 }

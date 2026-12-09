@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpStatus;
 import org.openmrs.User;
+import org.openmrs.Visit;
 import org.openmrs.api.APIAuthenticationException;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.smartonfhir.api.SmartAppService;
@@ -74,17 +75,19 @@ public class SmartEhrLaunchServlet extends HttpServlet {
 			return;
 		}
 
-		final String launchContext = StringUtils.defaultIfBlank(app.getLaunchContext(), "patient");
-		final String contextId = "encounter".equals(launchContext) ? visitId : patientId;
+		final boolean forEncounter = "encounter".equals(StringUtils.defaultIfBlank(app.getLaunchContext(), "patient"));
+		final String contextId = forEncounter ? visitId : patientId;
 
 		if (StringUtils.isBlank(contextId)) {
 			resp.sendError(HttpStatus.SC_BAD_REQUEST,
-			    "encounter".equals(launchContext) ? "A visitId must be provided" : "A patientId must be provided");
+			    forEncounter ? "A visitId must be provided" : "A patientId must be provided");
 			return;
 		}
 
 		// A handle for a context that does not exist is redeemable but names nothing.
-		if (!contextExists(launchContext, patientId, visitId, resp)) {
+		final String patientUuid = resolvePatient(forEncounter, patientId, visitId, resp);
+
+		if (patientUuid == null) {
 			return;
 		}
 
@@ -97,7 +100,7 @@ public class SmartEhrLaunchServlet extends HttpServlet {
 
 		// Opaque and single-use, so it neither discloses the context nor can be forged from a uuid.
 		final String launchHandle = new SmartLaunchContextService().issue(SmartLaunchContextService.identify(user),
-		    patientId, visitId);
+		    patientUuid, forEncounter ? visitId : null);
 
 		if (launchHandle == null) {
 			resp.sendError(HttpStatus.SC_INTERNAL_SERVER_ERROR, "Could not issue a launch handle");
@@ -114,30 +117,44 @@ public class SmartEhrLaunchServlet extends HttpServlet {
 		resp.sendRedirect(resp.encodeRedirectURL(target));
 	}
 
-	/** Whether this launch's context can be read; answers the response itself when it cannot. */
-	private boolean contextExists(String launchContext, String patientId, String visitId, HttpServletResponse resp)
+	/**
+	 * The patient a launch is for: the one named, or for an encounter launch the visit's own. Answers
+	 * the response itself and returns null when the context cannot be read.
+	 */
+	private String resolvePatient(boolean forEncounter, String patientId, String visitId, HttpServletResponse resp)
 	        throws IOException {
-		final boolean forEncounter = "encounter".equals(launchContext);
 		final String uuid = forEncounter ? visitId : patientId;
 		final String what = forEncounter ? "visit" : "patient";
+		final String patientUuid;
 
 		try {
-			Object context = forEncounter ? Context.getVisitService().getVisitByUuid(uuid)
-			        : Context.getPatientService().getPatientByUuid(uuid);
-
-			if (context == null) {
-				log.error("Refused a launch: no {} with uuid {}", what, uuid);
-				resp.sendError(HttpStatus.SC_BAD_REQUEST, "No such " + what);
-				return false;
+			if (forEncounter) {
+				Visit visit = Context.getVisitService().getVisitByUuid(uuid);
+				patientUuid = visit == null ? null : visit.getPatient().getUuid();
+			} else {
+				patientUuid = Context.getPatientService().getPatientByUuid(uuid) == null ? null : patientId;
 			}
 		}
 		catch (APIAuthenticationException e) {
 			// A launch grants the app the clinician's own access, which they do not have here.
 			log.error("Refused a launch: not permitted to read the {} {}", what, uuid, e);
 			resp.sendError(HttpStatus.SC_FORBIDDEN, "Not permitted to launch for this " + what);
-			return false;
+			return null;
 		}
 
-		return true;
+		if (patientUuid == null) {
+			log.error("Refused a launch: no {} with uuid {}", what, uuid);
+			resp.sendError(HttpStatus.SC_BAD_REQUEST, "No such " + what);
+			return null;
+		}
+
+		// Refused rather than replaced, so an app never opens on a patient other than the chart's.
+		if (forEncounter && StringUtils.isNotBlank(patientId) && !patientId.equals(patientUuid)) {
+			log.error("Refused a launch: visit {} is not patient {}'s", visitId, patientId);
+			resp.sendError(HttpStatus.SC_BAD_REQUEST, "The visit is not this patient's");
+			return null;
+		}
+
+		return patientUuid;
 	}
 }

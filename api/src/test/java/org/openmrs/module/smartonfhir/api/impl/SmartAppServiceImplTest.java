@@ -22,10 +22,16 @@ import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openmrs.Privilege;
+import org.openmrs.Role;
+import org.openmrs.User;
+import org.openmrs.api.APIAuthenticationException;
+import org.openmrs.api.UserService;
 import org.openmrs.api.ValidationException;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.smartonfhir.api.SmartAppService;
 import org.openmrs.module.smartonfhir.model.SmartApp;
+import org.openmrs.module.smartonfhir.util.PrivilegeConstants;
 import org.openmrs.test.jupiter.BaseModuleContextSensitiveTest;
 
 /**
@@ -39,6 +45,9 @@ public class SmartAppServiceImplTest extends BaseModuleContextSensitiveTest {
 	private static final String REGISTERED_UUID = "e3a1c0de-0000-4000-8000-000000000001";
 
 	private static final String RETIRED_UUID = "e3a1c0de-0000-4000-8000-000000000002";
+
+	/** butch, a non-superuser in core's standard test dataset. */
+	private static final String BUTCH_SYSTEM_ID = "3-4";
 
 	private SmartAppService service;
 
@@ -245,6 +254,37 @@ public class SmartAppServiceImplTest extends BaseModuleContextSensitiveTest {
 		assertNull(reload(RETIRED_UUID));
 		assertEquals(1, service.getSmartApps(true).size());
 		assertNotNull(service.getSmartAppByUuid(REGISTERED_UUID), "purging one must not touch another");
+	}
+
+	@Test
+	public void reading_shouldBeRefusedToAUserWithoutGetSmartApps() {
+		Context.becomeUser(BUTCH_SYSTEM_ID);
+
+		assertThrows(APIAuthenticationException.class, () -> service.getSmartAppByUuid(REGISTERED_UUID));
+		assertThrows(APIAuthenticationException.class, () -> service.getSmartApps(true));
+	}
+
+	/** A clinician who may launch apps reads the registry, but only a manager decides what is in it. */
+	@Test
+	public void saveSmartApp_shouldBeRefusedToAUserWhoMayOnlyReadTheRegistry() {
+		UserService users = Context.getUserService();
+		// config.xml, which declares it, is not loaded in an api test.
+		Privilege get = users.savePrivilege(new Privilege(PrivilegeConstants.GET_SMART_APPS, "test"));
+		Role reader = new Role("SMART App Reader", "test");
+		reader.addPrivilege(get);
+		users.saveRole(reader);
+		User butch = users.getUserByUsername("butch");
+		butch.addRole(reader);
+		users.saveUser(butch);
+		Context.flushSession();
+
+		Context.becomeUser(BUTCH_SYSTEM_ID);
+
+		assertEquals(Arrays.asList("Vitals Review"), names(service.getSmartApps(false)));
+		SmartApp registered = service.getSmartAppByUuid(REGISTERED_UUID);
+		assertThrows(APIAuthenticationException.class, () -> service.saveSmartApp(usable("Growth Chart")));
+		assertThrows(APIAuthenticationException.class, () -> service.retireSmartApp(registered, "replaced"));
+		assertThrows(APIAuthenticationException.class, () -> service.purgeSmartApp(registered));
 	}
 
 	/** A refusal must leave the registry exactly as it was, not half-written. */
