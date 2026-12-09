@@ -11,7 +11,12 @@ package org.openmrs.module.smartonfhir.web.servlet;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
@@ -22,7 +27,13 @@ import static org.mockito.Mockito.when;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
 import ca.uhn.fhir.rest.server.IServerAddressStrategy;
+import com.nimbusds.jwt.JWTClaimsSet;
 import org.apache.http.HttpStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,6 +52,10 @@ import org.openmrs.api.VisitService;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.smartonfhir.api.SmartAppService;
 import org.openmrs.module.smartonfhir.model.SmartApp;
+import org.openmrs.module.smartonfhir.model.SmartOAuth2Config;
+import org.openmrs.module.smartonfhir.util.SmartLaunchTokens;
+import org.openmrs.module.smartonfhir.util.SmartOAuth2ConfigHolder;
+import org.openmrs.module.smartonfhir.util.SmartSecretKeyHolder;
 
 /**
  * A launch handle is a redeemable credential, so one must not be issued for a context that does not
@@ -52,6 +67,14 @@ public class SmartEhrLaunchServletTest {
 	private static final String PATIENT = "99f659f3-8182-4ffc-af5a-1466907d6d2d";
 
 	private static final String VISIT = "6f9a2c9a-2ed9-4c92-9bbb-1a54bd0d9c0b";
+
+	private static final String CONFIRM_TARGET = "https://kc.example.org/realms/openmrs/login-actions/action-token?t=";
+
+	private static final byte[] SECRET = new byte[32];
+
+	static {
+		Arrays.fill(SECRET, (byte) 7);
+	}
 
 	@Mock
 	private HttpServletRequest request;
@@ -75,8 +98,19 @@ public class SmartEhrLaunchServletTest {
 
 	private SmartApp encounterApp;
 
+	@Mock
+	private HttpServletRequest confirmRequest;
+
+	@Mock
+	private HttpServletResponse confirmResponse;
+
+	private User clinician;
+
 	@BeforeEach
 	public void registerTwoApps() {
+		clinician = new User();
+		clinician.setUsername("doctor");
+
 		patientApp = new SmartApp();
 		patientApp.setUuid("vitals");
 		patientApp.setName("Vitals Review");
@@ -159,6 +193,89 @@ public class SmartEhrLaunchServletTest {
 		verify(response, never()).sendRedirect(anyString());
 	}
 
+	@Test
+	public void doGet_shouldEmitALaunchTheAccessConfirmationRedeemsForTheSameClinician() throws Exception {
+		parameters("vitals", PATIENT, null);
+		when(patientService.getPatientByUuid(PATIENT)).thenReturn(new Patient());
+		when(addressStrategy.determineServerBase(any(), any()))
+		        .thenReturn("https://openmrs.example.org/openmrs/ws/fhir2/R4");
+		when(response.encodeRedirectURL(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+
+		SmartOAuth2Config config = new SmartOAuth2Config();
+		config.setIssuer("https://kc.example.org/realms/openmrs");
+
+		try (MockedStatic<SmartSecretKeyHolder> secret = Mockito.mockStatic(SmartSecretKeyHolder.class);
+		        MockedStatic<SmartOAuth2ConfigHolder> oauth2Config = Mockito.mockStatic(SmartOAuth2ConfigHolder.class)) {
+			secret.when(SmartSecretKeyHolder::getSecretKey).thenReturn(SECRET);
+			oauth2Config.when(SmartOAuth2ConfigHolder::getConfig).thenReturn(config);
+
+			serve();
+
+			ArgumentCaptor<String> target = ArgumentCaptor.forClass(String.class);
+			verify(response).sendRedirect(target.capture());
+			String prefix = "https://vitals.example.org/launch.html?iss="
+			        + URLEncoder.encode("https://openmrs.example.org/openmrs/ws/fhir2/R4", StandardCharsets.UTF_8.name())
+			        + "&launch=";
+			assertTrue(target.getValue().startsWith(prefix), target.getValue());
+			String launch = URLDecoder.decode(target.getValue().substring(prefix.length()), StandardCharsets.UTF_8.name());
+
+			when(confirmRequest.getParameter("launch")).thenReturn(launch);
+			when(confirmRequest.getParameter("token"))
+			        .thenReturn(URLEncoder.encode(CONFIRM_TARGET + "{APP_TOKEN}", StandardCharsets.UTF_8.name()));
+
+			try (MockedStatic<Context> context = Mockito.mockStatic(Context.class)) {
+				context.when(Context::getAuthenticatedUser).thenReturn(clinician);
+				new SmartAccessConfirmation().doGet(confirmRequest, confirmResponse);
+			}
+
+			ArgumentCaptor<String> redirect = ArgumentCaptor.forClass(String.class);
+			verify(confirmResponse).sendRedirect(redirect.capture());
+			verify(confirmResponse, never()).sendError(anyInt(), anyString());
+
+			String appToken = URLDecoder.decode(redirect.getValue().substring(CONFIRM_TARGET.length()),
+			    StandardCharsets.UTF_8.name());
+			JWTClaimsSet claims = SmartLaunchTokens.verify(appToken, SECRET);
+			assertNotNull(claims);
+			assertEquals("doctor", claims.getSubject());
+			assertEquals(PATIENT, claims.getClaim(SmartAccessConfirmation.PATIENT_NAME));
+			assertNotEquals(PATIENT, launch);
+		}
+	}
+
+	@Test
+	public void doGet_shouldRefuseALaunchWithNoAuthenticatedUser() throws Exception {
+		clinician = null;
+
+		serve();
+
+		verify(response).sendError(eq(HttpStatus.SC_UNAUTHORIZED), anyString());
+		verify(response, never()).sendRedirect(anyString());
+	}
+
+	@Test
+	public void doGet_shouldRefuseAnEncounterLaunchWithNoVisit() throws Exception {
+		parameters("rounds", PATIENT, null);
+
+		serve();
+
+		verify(response).sendError(eq(HttpStatus.SC_BAD_REQUEST), anyString());
+		verify(response, never()).sendRedirect(anyString());
+	}
+
+	@Test
+	public void doGet_shouldRefuseALaunchForAUserWithNoIdentity() throws Exception {
+		clinician = new User();
+		parameters("vitals", PATIENT, null);
+		when(patientService.getPatientByUuid(PATIENT)).thenReturn(new Patient());
+		when(addressStrategy.determineServerBase(any(), any()))
+		        .thenReturn("https://openmrs.example.org/openmrs/ws/fhir2/R4");
+
+		serve();
+
+		verify(response).sendError(eq(HttpStatus.SC_INTERNAL_SERVER_ERROR), anyString());
+		verify(response, never()).sendRedirect(anyString());
+	}
+
 	/** Stubs every parameter the servlet reads, so no test leaves one to strict-stub complaints. */
 	private void parameters(String appId, String patientId, String visitId) {
 		lenient().when(smartAppService.getSmartAppByUuid("vitals")).thenReturn(patientApp);
@@ -169,9 +286,6 @@ public class SmartEhrLaunchServletTest {
 	}
 
 	private void serve() throws Exception {
-		User clinician = new User();
-		clinician.setUsername("doctor");
-
 		try (MockedStatic<Context> context = Mockito.mockStatic(Context.class)) {
 			context.when(() -> Context.getService(SmartAppService.class)).thenReturn(smartAppService);
 			context.when(Context::getAuthenticatedUser).thenReturn(clinician);
