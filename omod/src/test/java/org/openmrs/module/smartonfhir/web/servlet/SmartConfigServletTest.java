@@ -21,7 +21,6 @@ import javax.servlet.http.HttpServletResponse;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -31,13 +30,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.smartonfhir.util.SmartAccessTokenVerifierHolder;
 import org.openmrs.module.smartonfhir.util.SmartOAuth2ConfigHolder;
-import org.openmrs.util.OpenmrsUtil;
 
 /**
  * The discovery document is a contract, so these assert the JSON a client receives. An endpoint
@@ -48,28 +45,26 @@ public class SmartConfigServletTest {
 
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
-	@TempDir
-	public Path appData;
-
 	@Mock
 	private HttpServletRequest request;
 
 	@Mock
 	private HttpServletResponse response;
 
-	private String previousAppDataDirectory;
+	private Properties previousRuntimeProperties;
 
 	@BeforeEach
-	public void useATemporaryApplicationDataDirectory() {
-		previousAppDataDirectory = OpenmrsUtil.getApplicationDataDirectory();
-		OpenmrsUtil.setApplicationDataDirectory(appData.toString());
+	public void rememberTheRuntimeProperties() {
+		previousRuntimeProperties = Context.getRuntimeProperties();
 		SmartOAuth2ConfigHolder.reset();
+		SmartAccessTokenVerifierHolder.reset();
 	}
 
 	@AfterEach
 	public void restore() {
-		OpenmrsUtil.setApplicationDataDirectory(previousAppDataDirectory);
+		Context.setRuntimeProperties(previousRuntimeProperties);
 		SmartOAuth2ConfigHolder.reset();
+		SmartAccessTokenVerifierHolder.reset();
 	}
 
 	@Test

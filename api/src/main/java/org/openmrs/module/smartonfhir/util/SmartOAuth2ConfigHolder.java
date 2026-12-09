@@ -10,7 +10,6 @@
 package org.openmrs.module.smartonfhir.util;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Properties;
 import java.util.function.IntConsumer;
@@ -26,34 +25,6 @@ import org.openmrs.module.smartonfhir.model.SmartOAuth2Config;
  */
 @Slf4j
 public class SmartOAuth2ConfigHolder {
-
-	private static volatile SmartOAuth2Config config;
-
-	private static volatile boolean loadAttempted = false;
-
-	/**
-	 * @return the configuration, or null if none could be loaded. Callers must treat null as "SMART
-	 *         support is not configured" and refuse to serve, rather than falling back to anything.
-	 */
-	public static SmartOAuth2Config getConfig() {
-		if (!loadAttempted) {
-			synchronized (SmartOAuth2ConfigHolder.class) {
-				if (!loadAttempted) {
-					load();
-					// Latched on success only, so a transient read failure is retried rather than final.
-					loadAttempted = config != null;
-				}
-			}
-		}
-
-		return config;
-	}
-
-	/** Discards the cached configuration so the next read reloads it. */
-	public static synchronized void reset() {
-		config = null;
-		loadAttempted = false;
-	}
 
 	/**
 	 * The reference application's image turns {@code OMRS_EXTRA_SMART_ISSUER} into
@@ -89,6 +60,34 @@ public class SmartOAuth2ConfigHolder {
 
 	public static final String JWKS_CACHE_PROPERTY = "smart.jwks.cache.seconds";
 
+	private static volatile SmartOAuth2Config config;
+
+	private static volatile boolean loadAttempted = false;
+
+	/**
+	 * @return the configuration, or null if none could be loaded. Callers must treat null as "SMART
+	 *         support is not configured" and refuse to serve, rather than falling back to anything.
+	 */
+	public static SmartOAuth2Config getConfig() {
+		if (!loadAttempted) {
+			synchronized (SmartOAuth2ConfigHolder.class) {
+				if (!loadAttempted) {
+					load();
+					// Latched on success only, so an unusable configuration is read again on the next lookup.
+					loadAttempted = config != null;
+				}
+			}
+		}
+
+		return config;
+	}
+
+	/** Discards the cached configuration so the next read reloads it. */
+	public static synchronized void reset() {
+		config = null;
+		loadAttempted = false;
+	}
+
 	private static void load() {
 		final SmartOAuth2Config candidate = new SmartOAuth2Config();
 		final List<String> applied = applyRuntimeProperties(candidate);
@@ -121,20 +120,7 @@ public class SmartOAuth2ConfigHolder {
 	 * @return the names of the properties that were applied, for logging
 	 */
 	private static List<String> applyRuntimeProperties(SmartOAuth2Config target) {
-		final Properties properties;
-
-		try {
-			properties = Context.getRuntimeProperties();
-		}
-		catch (Exception e) {
-			// Reached before the runtime properties exist, so the next lookup tries again.
-			return Collections.emptyList();
-		}
-
-		if (properties == null) {
-			return Collections.emptyList();
-		}
-
+		final Properties properties = Context.getRuntimeProperties();
 		final List<String> applied = new ArrayList<>();
 
 		final String issuer = trimmed(properties.getProperty(ISSUER_PROPERTY));
@@ -175,10 +161,12 @@ public class SmartOAuth2ConfigHolder {
 
 		// Introspection is never derived, so a property is the only way to advertise one at all.
 		applyEndpoints(properties, target, applied);
-		applyClockSkew(properties, target, applied);
-		applySeconds(properties, DISCOVERY_TIMEOUT_PROPERTY, target::setDiscoveryTimeoutSeconds,
+		applySeconds(properties, CLOCK_SKEW_PROPERTY, 0, target::setAllowedClockSkewSeconds,
+		    target::getAllowedClockSkewSeconds, applied);
+		// Zero would reach the connection as a timeout that waits forever.
+		applySeconds(properties, DISCOVERY_TIMEOUT_PROPERTY, 1, target::setDiscoveryTimeoutSeconds,
 		    target::getDiscoveryTimeoutSeconds, applied);
-		applySeconds(properties, JWKS_CACHE_PROPERTY, target::setJwksCacheSeconds, target::getJwksCacheSeconds, applied);
+		applySeconds(properties, JWKS_CACHE_PROPERTY, 0, target::setJwksCacheSeconds, target::getJwksCacheSeconds, applied);
 
 		return applied;
 	}
@@ -222,33 +210,35 @@ public class SmartOAuth2ConfigHolder {
 	}
 
 	/**
-	 * A value that is not a number is refused rather than coerced, so a deployment cannot believe it
-	 * widened the window in which tokens are accepted when it did not.
+	 * Applies a whole number of seconds no lower than {@code minimum}. Any other value is logged and
+	 * refused rather than coerced, so a deployment is told that the default still stands.
 	 */
-	private static void applyClockSkew(Properties properties, SmartOAuth2Config target, List<String> applied) {
-		applySeconds(properties, CLOCK_SKEW_PROPERTY, target::setAllowedClockSkewSeconds, target::getAllowedClockSkewSeconds,
-		    applied);
-	}
+	private static void applySeconds(Properties properties, String property, int minimum, IntConsumer setter,
+	        IntSupplier currentValue, List<String> applied) {
+		final String text = trimmed(properties.getProperty(property));
 
-	/**
-	 * Refused rather than coerced, for the same reason: a default that silently stands is a surprise.
-	 */
-	private static void applySeconds(Properties properties, String property, IntConsumer setter, IntSupplier currentValue,
-	        List<String> applied) {
-		final String seconds = trimmed(properties.getProperty(property));
-
-		if (seconds == null) {
+		if (text == null) {
 			return;
 		}
 
+		final int seconds;
 		try {
-			setter.accept(Integer.parseInt(seconds));
-			applied.add(property);
+			seconds = Integer.parseInt(text);
 		}
 		catch (NumberFormatException e) {
-			log.error("Ignoring {}={}: it is not a whole number of seconds, so the default of {} stands", property, seconds,
+			log.error("Ignoring {}={}: it is not a whole number of seconds, so the default of {} stands", property, text,
 			    currentValue.getAsInt());
+			return;
 		}
+
+		if (seconds < minimum) {
+			log.error("Ignoring {}={}: it is below the minimum of {}, so the default of {} stands", property, seconds,
+			    minimum, currentValue.getAsInt());
+			return;
+		}
+
+		setter.accept(seconds);
+		applied.add(property);
 	}
 
 	private static String describe(SmartOAuth2Config config) {

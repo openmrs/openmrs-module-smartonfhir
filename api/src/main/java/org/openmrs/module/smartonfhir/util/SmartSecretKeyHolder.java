@@ -18,8 +18,8 @@ import org.openmrs.api.context.Context;
 public class SmartSecretKeyHolder {
 
 	/**
-	 * The runtime property the secret is read from, in preference to the configuration file, so a
-	 * container can pass it in the environment as {@code OMRS_EXTRA_SMART_LAUNCH_SECRET}.
+	 * The runtime property the base64 secret is read from, so a container can pass it in the
+	 * environment as {@code OMRS_EXTRA_SMART_LAUNCH_SECRET}.
 	 */
 	public static final String SECRET_RUNTIME_PROPERTY = "smart.launch.secret";
 
@@ -37,34 +37,20 @@ public class SmartSecretKeyHolder {
 		return secretKey;
 	}
 
-	private static void loadSecretKey() {
-		if (loadFromRuntimeProperty()) {
-			return;
-		}
-
-		log.warn(
-		    "No SMART launch secret: set {} in the runtime properties. The launch handshake with the "
-		            + "authorization server cannot be verified until one exists, and launches will be refused.",
-		    SECRET_RUNTIME_PROPERTY);
+	/** Discards the cached secret so the next read reloads it. */
+	static synchronized void reset() {
+		secretKey = null;
 	}
 
-	/**
-	 * Reads the secret from {@link #SECRET_RUNTIME_PROPERTY}. A property that is set but unusable still
-	 * counts as set, so the error is reported rather than hidden by a fallback to the file.
-	 */
-	private static boolean loadFromRuntimeProperty() {
-		String encoded;
-
-		try {
-			encoded = Context.getRuntimeProperties().getProperty(SECRET_RUNTIME_PROPERTY);
-		}
-		catch (Exception e) {
-			// Reached before the runtime properties are available, which the file path can still serve.
-			return false;
-		}
+	private static void loadSecretKey() {
+		final String encoded = Context.getRuntimeProperties().getProperty(SECRET_RUNTIME_PROPERTY);
 
 		if (encoded == null || encoded.isBlank()) {
-			return false;
+			log.warn(
+			    "No SMART launch secret: set {} in the runtime properties. The launch handshake with the "
+			            + "authorization server cannot be verified until one exists, and launches will be refused.",
+			    SECRET_RUNTIME_PROPERTY);
+			return;
 		}
 
 		try {
@@ -74,7 +60,5 @@ public class SmartSecretKeyHolder {
 			log.error("The runtime property {} is not valid base64, so no launch can be verified", SECRET_RUNTIME_PROPERTY,
 			    e);
 		}
-
-		return true;
 	}
 }

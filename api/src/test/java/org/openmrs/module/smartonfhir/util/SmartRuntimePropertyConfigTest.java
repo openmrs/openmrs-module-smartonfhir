@@ -16,58 +16,38 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
-import java.nio.file.Path;
 import java.util.Base64;
 import java.util.Properties;
 
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.smartonfhir.model.SmartOAuth2Config;
-import org.openmrs.util.OpenmrsUtil;
-import org.slf4j.LoggerFactory;
 
 /**
- * Configuring this module through runtime properties, which is how a container does it. The file
- * remains supported, so what matters is which wins and what a half-configured deployment gets.
+ * Configuring this module through runtime properties, which is how a container does it, including
+ * what a half-configured or mistyped deployment gets.
  */
 public class SmartRuntimePropertyConfigTest {
 
 	private static final String SECRET = Base64.getEncoder().encodeToString(new byte[32]);
 
-	@TempDir
-	public Path appData;
-
-	private String previousAppDataDirectory;
-
 	private Properties previousRuntimeProperties;
-
-	/**
-	 * OpenMRS configures log4j from the application data directory, so initialising it reenters
-	 * OpenmrsUtil. Reaching OpenmrsUtil first leaves its own logger unassigned for that reentrant call.
-	 */
-	@BeforeAll
-	public static void initialiseLoggingBeforeOpenmrsUtil() {
-		LoggerFactory.getLogger(SmartRuntimePropertyConfigTest.class);
-	}
 
 	@BeforeEach
 	public void isolateConfiguration() {
-		previousAppDataDirectory = OpenmrsUtil.getApplicationDataDirectory();
 		previousRuntimeProperties = Context.getRuntimeProperties();
-		OpenmrsUtil.setApplicationDataDirectory(appData.toString());
 		Context.setRuntimeProperties(new Properties());
 		SmartOAuth2ConfigHolder.reset();
+		SmartSecretKeyHolder.reset();
 	}
 
 	@AfterEach
 	public void restore() {
-		OpenmrsUtil.setApplicationDataDirectory(previousAppDataDirectory);
-		Context.setRuntimeProperties(previousRuntimeProperties == null ? new Properties() : previousRuntimeProperties);
+		Context.setRuntimeProperties(previousRuntimeProperties);
 		SmartOAuth2ConfigHolder.reset();
+		SmartSecretKeyHolder.reset();
 	}
 
 	private void runtimeProperty(String key, String value) {
@@ -78,7 +58,7 @@ public class SmartRuntimePropertyConfigTest {
 	}
 
 	@Test
-	public void getConfig_shouldBuildFromRuntimePropertiesWithNoFilePresent() {
+	public void getConfig_shouldBuildFromTheIssuerAndAudience() {
 		runtimeProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs");
 		runtimeProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://ehr.example.org/openmrs/ws/fhir2/R4");
 
@@ -121,7 +101,6 @@ public class SmartRuntimePropertyConfigTest {
 		assertThat(SmartOAuth2ConfigHolder.getConfig(), nullValue());
 	}
 
-	/** The endpoints and the clock skew were the reason a file existed at all. */
 	@Test
 	public void getConfig_shouldTakeTheEndpointsAndClockSkewFromProperties() {
 		runtimeProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs");
@@ -145,10 +124,6 @@ public class SmartRuntimePropertyConfigTest {
 		assertThat(config.getAllowedClockSkewSeconds(), is(90));
 	}
 
-	/**
-	 * The review asked for these three to be configurable, so each has to be reachable from a property
-	 * rather than only settable on the model.
-	 */
 	@Test
 	public void getConfig_shouldReadTheVerifierSettingsFromProperties() {
 		runtimeProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs");
@@ -187,5 +162,95 @@ public class SmartRuntimePropertyConfigTest {
 		runtimeProperty(SmartOAuth2ConfigHolder.CLOCK_SKEW_PROPERTY, "a minute or so");
 
 		assertThat(SmartOAuth2ConfigHolder.getConfig().getAllowedClockSkewSeconds(), is(10));
+	}
+
+	/** A timeout of zero waits forever, holding the lock every request for a verifier waits on. */
+	@Test
+	public void getConfig_shouldRefuseSecondsBelowTheirMinimum() {
+		runtimeProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs");
+		runtimeProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://openmrs.example.org/ws/fhir2/R4");
+		runtimeProperty(SmartOAuth2ConfigHolder.DISCOVERY_TIMEOUT_PROPERTY, "0");
+		runtimeProperty(SmartOAuth2ConfigHolder.CLOCK_SKEW_PROPERTY, "-5");
+		runtimeProperty(SmartOAuth2ConfigHolder.JWKS_CACHE_PROPERTY, "-1");
+
+		SmartOAuth2Config config = SmartOAuth2ConfigHolder.getConfig();
+
+		assertEquals(10, config.getDiscoveryTimeoutSeconds(), "the default must stand");
+		assertEquals(10, config.getAllowedClockSkewSeconds(), "the default must stand");
+		assertEquals(0, config.getJwksCacheSeconds(), "the default must stand");
+	}
+
+	@Test
+	public void getConfig_shouldAcceptSecondsAtTheirMinimum() {
+		runtimeProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs");
+		runtimeProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://openmrs.example.org/ws/fhir2/R4");
+		runtimeProperty(SmartOAuth2ConfigHolder.DISCOVERY_TIMEOUT_PROPERTY, "1");
+		runtimeProperty(SmartOAuth2ConfigHolder.CLOCK_SKEW_PROPERTY, "0");
+
+		SmartOAuth2Config config = SmartOAuth2ConfigHolder.getConfig();
+
+		assertEquals(1, config.getDiscoveryTimeoutSeconds());
+		assertEquals(0, config.getAllowedClockSkewSeconds());
+	}
+
+	/**
+	 * These names are what the distro's OMRS_EXTRA_* variables become, so renaming one breaks
+	 * deployments.
+	 */
+	@Test
+	public void getConfig_shouldReadThePropertyNamesTheDistroSets() {
+		runtimeProperty("smart.issuer", "https://kc.example.org/realms/openmrs");
+		runtimeProperty("smart.audience", "https://openmrs.example.org/ws/fhir2/R4");
+		runtimeProperty("smart.jwks.uri", "http://keycloak:8080/certs");
+		runtimeProperty("smart.advertised.jwks.uri", "https://kc.example.org/certs");
+		runtimeProperty("smart.username.claim", "sub");
+		runtimeProperty("smart.allowed.clock.skew.seconds", "30");
+		runtimeProperty("smart.authorization.endpoint", "https://kc.example.org/auth");
+		runtimeProperty("smart.token.endpoint", "https://kc.example.org/token");
+		runtimeProperty("smart.introspection.endpoint", "https://kc.example.org/introspect");
+		runtimeProperty("smart.revocation.endpoint", "https://kc.example.org/revoke");
+		runtimeProperty("smart.registration.endpoint", "https://kc.example.org/register");
+		runtimeProperty("smart.end.session.endpoint", "https://kc.example.org/logout");
+		runtimeProperty("smart.signature.algorithms", "ES256");
+		runtimeProperty("smart.discovery.timeout.seconds", "4");
+		runtimeProperty("smart.jwks.cache.seconds", "600");
+
+		SmartOAuth2Config config = SmartOAuth2ConfigHolder.getConfig();
+
+		assertNotNull(config);
+		assertEquals("https://kc.example.org/realms/openmrs", config.getIssuer());
+		assertEquals("https://openmrs.example.org/ws/fhir2/R4", config.getAudience());
+		assertEquals("http://keycloak:8080/certs", config.getJwksUri());
+		assertEquals("https://kc.example.org/certs", config.getAdvertisedJwksUri());
+		assertEquals("sub", config.getUsernameClaim());
+		assertEquals(30, config.getAllowedClockSkewSeconds());
+		assertEquals("https://kc.example.org/auth", config.getAuthorizationEndpoint());
+		assertEquals("https://kc.example.org/token", config.getTokenEndpoint());
+		assertEquals("https://kc.example.org/introspect", config.getIntrospectionEndpoint());
+		assertEquals("https://kc.example.org/revoke", config.getRevocationEndpoint());
+		assertEquals("https://kc.example.org/register", config.getRegistrationEndpoint());
+		assertEquals("https://kc.example.org/logout", config.getEndSessionEndpoint());
+		assertEquals("ES256", config.getSignatureAlgorithms());
+		assertEquals(4, config.getDiscoveryTimeoutSeconds());
+		assertEquals(600, config.getJwksCacheSeconds());
+	}
+
+	@Test
+	public void getSecretKey_shouldDecodeTheLaunchSecretFromProperties() {
+		runtimeProperty("smart.launch.secret", " " + SECRET + " ");
+
+		assertThat(SmartSecretKeyHolder.getSecretKey(), is(new byte[32]));
+	}
+
+	@Test
+	public void getSecretKey_shouldGiveNullForASecretThatIsNotBase64() {
+		runtimeProperty("smart.launch.secret", "not base64!");
+
+		assertThat(SmartSecretKeyHolder.getSecretKey(), nullValue());
+	}
+
+	@Test
+	public void getSecretKey_shouldGiveNullWhenNoSecretIsSet() {
+		assertThat(SmartSecretKeyHolder.getSecretKey(), nullValue());
 	}
 }

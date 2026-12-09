@@ -34,7 +34,7 @@ class SmartAccessTokenVerifierHolderTest {
 
 	@AfterEach
 	void restore() {
-		Context.setRuntimeProperties(previousRuntimeProperties == null ? new Properties() : previousRuntimeProperties);
+		Context.setRuntimeProperties(previousRuntimeProperties);
 		SmartOAuth2ConfigHolder.reset();
 		SmartAccessTokenVerifierHolder.reset();
 	}
