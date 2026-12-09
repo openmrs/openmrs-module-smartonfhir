@@ -121,13 +121,7 @@
 		<url-pattern>/ms/smartAccessConfirmation</url-pattern>
 		<url-pattern>/ms/smartAccessConfirmation/*</url-pattern>
 		<url-pattern>/ms/smartLaunchOptionSelected</url-pattern>
-		<!--
-			Where the authorization server sends a launch that needs a patient chosen. The screen
-			itself is a frontend module, and the single-page application host will not render any
-			route without a session — it redirects to the login page instead, discarding the launch
-			token. So the launch lands here first: this filter turns the token into a session, and
-			the servlet then redirects to the frontend route with the session already in place.
-		-->
+		<!-- Without it the picker loses the launch token; SmartPatientSelectionServlet says why. -->
 		<url-pattern>/ms/smartPatientSelection</url-pattern>
 	</filter-mapping>
 

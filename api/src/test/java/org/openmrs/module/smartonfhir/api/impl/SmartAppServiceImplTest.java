@@ -168,9 +168,20 @@ public class SmartAppServiceImplTest extends BaseModuleContextSensitiveTest {
 		    () -> service.saveSmartApp(usable("Vitals Review")));
 
 		assertTrue(thrown.getMessage().contains("already registered"), thrown.getMessage());
+		assertFalse(thrown.getMessage().contains("retired"), thrown.getMessage());
 		assertNothingWasAdded();
 		// The app that held the name is untouched, not overwritten by the attempt.
 		assertEquals("https://vitals.example.org/launch.html", service.getSmartAppByUuid(REGISTERED_UUID).getLaunchUrl());
+	}
+
+	/** The default list hides a retired app, so the refusal has to say where the name went. */
+	@Test
+	public void saveSmartApp_shouldSayWhenTheAppHoldingTheNameIsRetired() {
+		ValidationException thrown = assertThrows(ValidationException.class,
+		    () -> service.saveSmartApp(usable("Retired App")));
+
+		assertTrue(thrown.getMessage().contains("though retired"), thrown.getMessage());
+		assertNothingWasAdded();
 	}
 
 	/** Core's OpenmrsMetadataSaveHandler trims the name before this service reads it. */
@@ -197,6 +208,20 @@ public class SmartAppServiceImplTest extends BaseModuleContextSensitiveTest {
 		assertEquals("edited-client", persisted.getClientId());
 		assertEquals("Vitals Review", persisted.getName());
 		assertEquals(2, service.getSmartApps(true).size(), "an edit, not a second registration");
+	}
+
+	/** The edited app is already in the session, so the name lookup must not flush the edit first. */
+	@Test
+	public void saveSmartApp_shouldRefuseRenamingAnAppToANameAnotherAppHolds() {
+		SmartApp app = service.getSmartAppByUuid(RETIRED_UUID);
+		app.setName("Vitals Review");
+
+		ValidationException thrown = assertThrows(ValidationException.class, () -> service.saveSmartApp(app));
+
+		assertTrue(thrown.getMessage().contains("already registered"), thrown.getMessage());
+		// Cleared rather than flushed: a refused save leaves its edit unwritten in the session.
+		Context.clearSession();
+		assertEquals("Retired App", service.getSmartAppByUuid(RETIRED_UUID).getName());
 	}
 
 	@Test

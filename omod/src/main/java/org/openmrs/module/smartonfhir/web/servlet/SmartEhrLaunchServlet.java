@@ -104,10 +104,12 @@ public class SmartEhrLaunchServlet extends HttpServlet {
 			return;
 		}
 
-		final String separator = app.getLaunchUrl().contains("?") ? "&" : "?";
-		final String target = app.getLaunchUrl() + separator + "iss="
-		        + URLEncoder.encode(issuer, StandardCharsets.UTF_8.name()) + "&launch="
-		        + URLEncoder.encode(launchHandle, StandardCharsets.UTF_8.name());
+		// Split off a fragment, so the parameters land in the query the launch page reads.
+		final String launchUrl = StringUtils.substringBefore(app.getLaunchUrl(), "#");
+		final String fragment = app.getLaunchUrl().substring(launchUrl.length());
+		final String separator = launchUrl.contains("?") ? "&" : "?";
+		final String target = launchUrl + separator + "iss=" + URLEncoder.encode(issuer, StandardCharsets.UTF_8.name())
+		        + "&launch=" + URLEncoder.encode(launchHandle, StandardCharsets.UTF_8.name()) + fragment;
 
 		resp.sendRedirect(resp.encodeRedirectURL(target));
 	}

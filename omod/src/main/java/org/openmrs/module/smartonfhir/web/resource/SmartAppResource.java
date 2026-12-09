@@ -72,7 +72,7 @@ public class SmartAppResource extends MetadataDelegatingCrudResource<SmartApp> {
 			return null;
 		}
 
-		// Launch targets stay out of the default rep, which every holder of Get SMART Apps can read.
+		// Kept to what a chart menu shows, not hidden: any reader may ask for the full rep.
 		description.addProperty("launchContext");
 
 		if (Representation.FULL.equals(rep)) {

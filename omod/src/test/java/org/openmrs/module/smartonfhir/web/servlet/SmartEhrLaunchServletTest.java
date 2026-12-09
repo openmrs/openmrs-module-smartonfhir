@@ -11,6 +11,8 @@ package org.openmrs.module.smartonfhir.web.servlet;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -151,6 +153,25 @@ public class SmartEhrLaunchServletTest {
 
 		assertThat(target.getValue(), containsString("https://vitals.example.org/launch.html?iss="));
 		assertThat(target.getValue(), containsString("&launch="));
+	}
+
+	/** Parameters after the fragment would reach the app's router, not its launch page's query. */
+	@Test
+	public void doGet_shouldPutTheLaunchParametersBeforeAFragmentInTheLaunchUrl() throws Exception {
+		patientApp.setLaunchUrl("https://vitals.example.org/launch.html?mode=ehr#/start");
+		parameters("vitals", PATIENT, null);
+		when(patientService.getPatientByUuid(PATIENT)).thenReturn(new Patient());
+		when(addressStrategy.determineServerBase(any(), any()))
+		        .thenReturn("https://openmrs.example.org/openmrs/ws/fhir2/R4");
+		when(response.encodeRedirectURL(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+
+		serve();
+
+		ArgumentCaptor<String> target = ArgumentCaptor.forClass(String.class);
+		verify(response).sendRedirect(target.capture());
+
+		assertThat(target.getValue(), startsWith("https://vitals.example.org/launch.html?mode=ehr&iss="));
+		assertThat(target.getValue(), endsWith("#/start"));
 	}
 
 	/** An encounter launch stands for a visit, so that is what has to exist. */

@@ -12,7 +12,6 @@ package org.openmrs.module.smartonfhir.api.impl;
 import java.util.List;
 
 import lombok.Setter;
-import org.openmrs.api.ValidationException;
 import org.openmrs.api.impl.BaseOpenmrsService;
 import org.openmrs.module.smartonfhir.api.SmartAppService;
 import org.openmrs.module.smartonfhir.api.dao.SmartAppDao;
@@ -39,31 +38,6 @@ public class SmartAppServiceImpl extends BaseOpenmrsService implements SmartAppS
 
 	@Override
 	public SmartApp saveSmartApp(SmartApp app) {
-		// Checked here rather than at launch, so a broken registration is never offered in the list.
-		if (app.getName() == null || app.getName().isBlank()) {
-			throw new ValidationException("A SMART app needs a name");
-		}
-
-		if (app.getLaunchUrl() == null || app.getLaunchUrl().isBlank()) {
-			throw new ValidationException("A SMART app needs a launch URL");
-		}
-
-		if (!isHttpUrl(app.getLaunchUrl())) {
-			throw new ValidationException("A SMART app's launch URL must be an http or https URL");
-		}
-
-		if (!"patient".equals(app.getLaunchContext()) && !"encounter".equals(app.getLaunchContext())) {
-			throw new ValidationException("A SMART app's launch context must be 'patient' or 'encounter'");
-		}
-
-		SmartApp existing = dao.getByName(app.getName().trim());
-
-		if (existing != null && !existing.getUuid().equals(app.getUuid())) {
-			// Says when the holder is retired, since the default list a caller reads hides it.
-			throw new ValidationException("A SMART app named '" + app.getName().trim() + "' is already registered"
-			        + (existing.getRetired() ? ", though retired; purge it or give this one another name" : ""));
-		}
-
 		return dao.saveOrUpdate(app);
 	}
 
@@ -77,10 +51,5 @@ public class SmartAppServiceImpl extends BaseOpenmrsService implements SmartAppS
 	@Override
 	public void purgeSmartApp(SmartApp app) {
 		dao.delete(app);
-	}
-
-	private boolean isHttpUrl(String value) {
-		String lower = value.trim().toLowerCase(java.util.Locale.ROOT);
-		return lower.startsWith("http://") || lower.startsWith("https://");
 	}
 }

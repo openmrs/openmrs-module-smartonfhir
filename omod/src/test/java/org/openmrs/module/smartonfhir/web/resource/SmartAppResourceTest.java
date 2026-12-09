@@ -32,8 +32,8 @@ import org.openmrs.module.webservices.rest.web.v1_0.controller.MainResourceContr
 import org.openmrs.module.webservices.rest.web.v1_0.controller.jupiter.RestControllerTestUtils;
 
 /**
- * The registry decides where a launch handle can be delivered, so who sees a launch target and how
- * a bad registration is answered are part of the resource's contract.
+ * The registry decides where a launch handle can be delivered, so which representation carries a
+ * launch target and how a bad registration is answered are part of the resource's contract.
  */
 public class SmartAppResourceTest extends RestControllerTestUtils {
 
@@ -84,6 +84,13 @@ public class SmartAppResourceTest extends RestControllerTestUtils {
 		        .add("launchContext", "patient");
 
 		assertThrows(IllegalRequestException.class, () -> handle(newPostRequest(URI, posted)));
+	}
+
+	@Test
+	public void shouldAnswerRenamingAnAppToAHeldNameAsABadRequest() {
+		SimpleObject posted = new SimpleObject().add("name", "Retired App");
+
+		assertThrows(IllegalRequestException.class, () -> handle(newPostRequest(URI + "/" + live.getUuid(), posted)));
 	}
 
 	private SmartApp app(String name, String launchUrl) {

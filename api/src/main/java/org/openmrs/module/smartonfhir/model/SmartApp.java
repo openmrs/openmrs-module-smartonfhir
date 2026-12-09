@@ -32,7 +32,7 @@ public class SmartApp extends BaseOpenmrsMetadata {
 	@Column(name = "smartonfhir_app_id")
 	private Integer smartAppId;
 
-	/** The app's launch URL, to which {@code iss} and {@code launch} are appended. */
+	/** The app's launch URL, whose query is given {@code iss} and {@code launch}. */
 	@Column(name = "launch_url", length = 1024, nullable = false)
 	private String launchUrl;
 
