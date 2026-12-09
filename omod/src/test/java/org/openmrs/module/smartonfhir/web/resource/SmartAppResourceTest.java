@@ -10,12 +10,17 @@
 package org.openmrs.module.smartonfhir.web.resource;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasEntry;
 import static org.hamcrest.Matchers.hasKey;
+import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import javax.servlet.http.HttpServletResponse;
 
 import java.util.List;
 import java.util.Map;
@@ -23,13 +28,21 @@ import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openmrs.api.ValidationException;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.smartonfhir.api.SmartAppService;
 import org.openmrs.module.smartonfhir.model.SmartApp;
 import org.openmrs.module.webservices.rest.SimpleObject;
-import org.openmrs.module.webservices.rest.web.response.IllegalRequestException;
 import org.openmrs.module.webservices.rest.web.v1_0.controller.MainResourceControllerTest.Parameter;
 import org.openmrs.module.webservices.rest.web.v1_0.controller.jupiter.RestControllerTestUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.servlet.HandlerExecutionChain;
+import org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 /**
  * The registry decides where a launch handle can be delivered, so which representation carries a
@@ -38,6 +51,15 @@ import org.openmrs.module.webservices.rest.web.v1_0.controller.jupiter.RestContr
 public class SmartAppResourceTest extends RestControllerTestUtils {
 
 	private static final String URI = "smartapp";
+
+	@Autowired
+	private ApplicationContext applicationContext;
+
+	@Autowired
+	private RequestMappingHandlerAdapter handlerAdapter;
+
+	@Autowired
+	private List<RequestMappingHandlerMapping> handlerMappings;
 
 	private SmartApp live;
 
@@ -77,20 +99,60 @@ public class SmartAppResourceTest extends RestControllerTestUtils {
 		    containsInAnyOrder("Vitals Review", "Retired App"));
 	}
 
-	/** IllegalRequestException is what the REST module answers with a 400. */
 	@Test
 	public void shouldAnswerARefusedRegistrationAsABadRequest() {
-		SimpleObject posted = new SimpleObject().add("name", "Growth Chart").add("launchUrl", "javascript:alert(1)")
-		        .add("launchContext", "patient");
+		assertThrows(ValidationException.class, () -> handle(newPostRequest(URI, javascriptLaunchUrl())));
+	}
 
-		assertThrows(IllegalRequestException.class, () -> handle(newPostRequest(URI, posted)));
+	/** Left to BaseRestController's handler, which names the refused field for the client. */
+	@Test
+	public void shouldAnswerARefusedRegistrationWithTheRefusedField() throws Exception {
+		MockHttpServletRequest request = newPostRequest(URI, javascriptLaunchUrl());
+		MockHttpServletResponse response = handleThroughExceptionResolution(request);
+
+		assertThat(response.getStatus(), is(HttpServletResponse.SC_BAD_REQUEST));
+		Map<String, Object> error = deserialize(response).get("error");
+		assertThat(error, hasEntry("code", "webservices.rest.error.invalid.submission"));
+		Map<String, List<Map<String, Object>>> fieldErrors = (Map<String, List<Map<String, Object>>>) error
+		        .get("fieldErrors");
+		assertThat(fieldErrors.get("launchUrl"),
+		    contains(allOf(hasEntry("code", (Object) "smartonfhir.app.error.launchUrlNotHttp"),
+		        hasEntry("message", (Object) "A SMART app's launch URL must be an http or https URL"))));
 	}
 
 	@Test
 	public void shouldAnswerRenamingAnAppToAHeldNameAsABadRequest() {
 		SimpleObject posted = new SimpleObject().add("name", "Retired App");
 
-		assertThrows(IllegalRequestException.class, () -> handle(newPostRequest(URI + "/" + live.getUuid(), posted)));
+		assertThrows(ValidationException.class, () -> handle(newPostRequest(URI + "/" + live.getUuid(), posted)));
+	}
+
+	/** Resolves a thrown exception the way the DispatcherServlet's default resolver does. */
+	private MockHttpServletResponse handleThroughExceptionResolution(MockHttpServletRequest request) throws Exception {
+		Exception thrown = assertThrows(Exception.class, () -> handle(request));
+
+		Object handler = null;
+		for (RequestMappingHandlerMapping mapping : handlerMappings) {
+			HandlerExecutionChain chain = mapping.getHandler(request);
+			if (chain != null) {
+				handler = chain.getHandler();
+				break;
+			}
+		}
+
+		ExceptionHandlerExceptionResolver resolver = new ExceptionHandlerExceptionResolver();
+		resolver.setApplicationContext(applicationContext);
+		resolver.setMessageConverters(handlerAdapter.getMessageConverters());
+		resolver.afterPropertiesSet();
+
+		MockHttpServletResponse response = new MockHttpServletResponse();
+		assertThat(resolver.resolveException(request, response, handler, thrown), notNullValue());
+		return response;
+	}
+
+	private SimpleObject javascriptLaunchUrl() {
+		return new SimpleObject().add("name", "Growth Chart").add("launchUrl", "javascript:alert(1)").add("launchContext",
+		    "patient");
 	}
 
 	private SmartApp app(String name, String launchUrl) {
