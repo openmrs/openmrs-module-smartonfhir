@@ -36,7 +36,10 @@ public class SmartApp extends BaseOpenmrsMetadata {
 	@Column(name = "launch_url", length = 1024, nullable = false)
 	private String launchUrl;
 
-	/** The app's client id at the authorization server, recorded only to identify its registration. */
+	/**
+	 * The app's client id at the authorization server, recorded only to identify its registration. The
+	 * authorization server alone decides which clients may authorize and where they may redirect.
+	 */
 	@Column(name = "client_id", length = 255)
 	private String clientId;
 
