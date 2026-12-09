@@ -106,6 +106,16 @@ public class SmartLaunchOptionSelectedTest {
 	}
 
 	@Test
+	public void doGet_shouldAnswerAMalformedTokenWithABadRequest() throws Exception {
+		when(request.getParameter("token")).thenReturn("%zz");
+
+		new SmartLaunchOptionSelected().doGet(request, response);
+
+		verify(response).sendError(eq(HttpServletResponse.SC_BAD_REQUEST), anyString());
+		verify(response, never()).sendRedirect(anyString());
+	}
+
+	@Test
 	public void doGet_shouldRefuseToSignContextForAnUnauthenticatedRequest() throws Exception {
 		context.when(Context::isAuthenticated).thenReturn(false);
 		byte[] secret = new byte[32];

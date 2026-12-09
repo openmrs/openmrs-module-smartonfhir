@@ -30,7 +30,7 @@ public class SmartLaunchTargets {
 	 * The launch target as every reader of it must see it. The container decodes the parameter once,
 	 * and it needs decoding once more to become a usable URL with its {@code {APP_TOKEN}} placeholder.
 	 *
-	 * @return the decoded target, or null if there was nothing to decode
+	 * @return the decoded target, or null if there was nothing to decode or it was malformed
 	 */
 	public static String decodeLaunchTarget(String tokenParameter) {
 		if (tokenParameter == null || tokenParameter.isBlank()) {
@@ -43,6 +43,10 @@ public class SmartLaunchTargets {
 		catch (UnsupportedEncodingException e) {
 			// UTF-8 is always present; this cannot happen.
 			log.error("Could not decode the launch target", e);
+			return null;
+		}
+		catch (IllegalArgumentException e) {
+			log.warn("Refused a launch target that is not valid percent-encoding: {}", e.getMessage());
 			return null;
 		}
 	}
@@ -100,7 +104,13 @@ public class SmartLaunchTargets {
 	}
 
 	private static boolean startsWithIgnoreCase(String text, String prefix) {
-		return text.regionMatches(true, 0, prefix, 0, prefix.length());
+		if (text.length() < prefix.length()) {
+			return false;
+		}
+
+		String head = text.substring(0, prefix.length());
+		// ASCII only: Unicode case folding matches letters such as the Kelvin sign to ASCII ones.
+		return head.chars().allMatch(c -> c < 0x80) && head.equalsIgnoreCase(prefix);
 	}
 
 }

@@ -224,6 +224,47 @@ public class SmartAccessConfirmationTest {
 	}
 
 	@Test
+	public void doGet_shouldRefuseAHostThatMatchesTheIssuersOnlyUnderUnicodeCaseFolding() throws Exception {
+		givenIssuer("http://localhost:8180/realms/openmrs");
+		givenLaunch("http://localho\u017Ft:8180/realms/openmrs/login-actions/authenticate?app_token={APP_TOKEN}");
+
+		new SmartAccessConfirmation().doGet(request, response);
+
+		verify(response).sendError(eq(HttpServletResponse.SC_BAD_REQUEST), anyString());
+		verify(response, never()).sendRedirect(anyString());
+	}
+
+	@Test
+	public void doGet_shouldRefuseAKelvinSignInPlaceOfTheIssuersK() throws Exception {
+		givenLaunch("https://\u212Ac.example.org/realms/openmrs/login-actions/action-token?t={APP_TOKEN}");
+
+		new SmartAccessConfirmation().doGet(request, response);
+
+		verify(response).sendError(eq(HttpServletResponse.SC_BAD_REQUEST), anyString());
+		verify(response, never()).sendRedirect(anyString());
+	}
+
+	@Test
+	public void doGet_shouldMatchTheIssuersHostRegardlessOfAsciiCase() throws Exception {
+		givenLaunch("HTTPS://KC.Example.ORG/realms/openmrs/login-actions/action-token?t={APP_TOKEN}");
+
+		new SmartAccessConfirmation().doGet(request, response);
+
+		verify(response).sendRedirect(anyString());
+		verify(response, never()).sendError(anyInt(), anyString());
+	}
+
+	@Test
+	public void doGet_shouldAnswerAMalformedTokenWithABadRequest() throws Exception {
+		when(request.getParameter("token")).thenReturn("%zz");
+
+		new SmartAccessConfirmation().doGet(request, response);
+
+		verify(response).sendError(eq(HttpServletResponse.SC_BAD_REQUEST), anyString());
+		verify(response, never()).sendRedirect(anyString());
+	}
+
+	@Test
 	public void doGet_shouldEndTheBypassSessionOnceTheTokenIsSent() throws Exception {
 		when(request.getSession(false)).thenReturn(session);
 		when(session.getAttribute(AuthenticationByPassFilter.SMART_AUTH_BYPASS)).thenReturn(true);

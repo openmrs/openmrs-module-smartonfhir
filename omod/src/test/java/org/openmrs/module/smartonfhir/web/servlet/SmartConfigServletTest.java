@@ -123,6 +123,21 @@ public class SmartConfigServletTest {
 		    is("http://127.0.0.1:1/realms/openmrs/protocol/openid-connect/certs"));
 	}
 
+	@Test
+	public void doGet_shouldAdvertiseTheIssuerExactlyAsConfiguredWithATrailingSlash() throws Exception {
+		writeConfig("{\"issuer\":\"https://kc.example.org/realms/openmrs/\","
+		        + "\"audience\":\"https://openmrs.example.org/openmrs/ws/fhir2/R4\","
+		        + "\"advertised_jwks_uri\":\"https://kc.example.org/realms/openmrs/protocol/openid-connect/certs\"}");
+		SmartConfigServlet servlet = new SmartConfigServlet();
+		servlet.init();
+
+		Map<String, Object> document = get(servlet);
+
+		assertThat((String) document.get("issuer"), is("https://kc.example.org/realms/openmrs/"));
+		assertThat((String) document.get("token_endpoint"),
+		    is("https://kc.example.org/realms/openmrs/protocol/openid-connect/token"));
+	}
+
 	private void writeConfig(String json) throws Exception {
 		File config = appData.resolve("config").toFile();
 		assertTrue(config.mkdirs() || config.isDirectory());

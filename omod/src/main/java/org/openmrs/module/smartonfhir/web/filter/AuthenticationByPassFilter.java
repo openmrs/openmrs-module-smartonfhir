@@ -163,6 +163,8 @@ public class AuthenticationByPassFilter implements Filter {
 					catch (Exception e) {
 						log.error("Error while logging in as user {}", username, e);
 						Context.logout();
+						// Clears the mark too, which would otherwise end a session the clinician opens later.
+						endBypassSession(request);
 						response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Not authenticated");
 						return;
 					}

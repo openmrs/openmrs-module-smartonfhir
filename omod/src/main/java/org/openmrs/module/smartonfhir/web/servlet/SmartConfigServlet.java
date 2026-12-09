@@ -53,23 +53,24 @@ public class SmartConfigServlet extends HttpServlet {
 	 * unstated are derived from the issuer using Keycloak's conventional paths.
 	 */
 	private SmartConformance buildConformance(SmartOAuth2Config config) {
+		final String issuer = config.getIssuer();
 		// Only the final slash is ever there to strip.
-		final String configured = config.getIssuer();
-		final String issuer = configured.endsWith("/") ? configured.substring(0, configured.length() - 1) : configured;
+		final String base = issuer.endsWith("/") ? issuer.substring(0, issuer.length() - 1) : issuer;
 
 		SmartConformance conformance = new SmartConformance();
 		conformance.setAuthorizationEndpoint(
-		    orDerived(config.getAuthorizationEndpoint(), issuer, "/protocol/openid-connect/auth"));
-		conformance.setTokenEndpoint(orDerived(config.getTokenEndpoint(), issuer, "/protocol/openid-connect/token"));
+		    orDerived(config.getAuthorizationEndpoint(), base, "/protocol/openid-connect/auth"));
+		conformance.setTokenEndpoint(orDerived(config.getTokenEndpoint(), base, "/protocol/openid-connect/token"));
 		// Stated only, never derived: introspection needs a confidential client.
 		conformance.setIntrospectionEndpoint(config.getIntrospectionEndpoint());
 		conformance
-		        .setRevocationEndpoint(orDerived(config.getRevocationEndpoint(), issuer, "/protocol/openid-connect/revoke"));
+		        .setRevocationEndpoint(orDerived(config.getRevocationEndpoint(), base, "/protocol/openid-connect/revoke"));
 		// Without this, logging out of OpenMRS leaves the authorization server's session intact.
 		conformance
-		        .setEndSessionEndpoint(orDerived(config.getEndSessionEndpoint(), issuer, "/protocol/openid-connect/logout"));
+		        .setEndSessionEndpoint(orDerived(config.getEndSessionEndpoint(), base, "/protocol/openid-connect/logout"));
 		conformance.setRegistrationEndpoint(config.getRegistrationEndpoint());
 		conformance.setTokenEndpointAuthMethodsSupported(new String[] { "client_secret_basic", "private_key_jwt" });
+		// Clients compare this with a token's iss exactly, as the verifier does, so keep the configured slash.
 		conformance.setIssuer(issuer);
 		// What an app is told need not be where we fetch keys from; doGet resolves it when unstated.
 		if (config.getAdvertisedJwksUri() != null && !config.getAdvertisedJwksUri().isBlank()) {
@@ -88,8 +89,8 @@ public class SmartConfigServlet extends HttpServlet {
 		return conformance;
 	}
 
-	private String orDerived(String configured, String issuer, String path) {
-		return configured != null && !configured.isBlank() ? configured : issuer + path;
+	private String orDerived(String configured, String base, String path) {
+		return configured != null && !configured.isBlank() ? configured : base + path;
 	}
 
 	public void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException {

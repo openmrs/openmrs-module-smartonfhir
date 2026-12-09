@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -146,6 +147,31 @@ public class AuthenticationByPassFilterTest {
 
 		verify(response).sendError(eq(HttpServletResponse.SC_UNAUTHORIZED), anyString());
 		context.verify(() -> Context.authenticate(any(Credentials.class)), never());
+		verify(chain, never()).doFilter(any(), any());
+	}
+
+	@Test
+	public void doFilter_shouldPassAMalformedTokenOnUnauthenticated() throws Exception {
+		when(request.getParameter("token")).thenReturn("%zz");
+
+		filter.doFilter(request, response, chain);
+
+		context.verify(() -> Context.authenticate(any(Credentials.class)), never());
+		verify(chain).doFilter(request, response);
+	}
+
+	@Test
+	public void doFilter_shouldClearTheBypassMarkWhenTheLoginFailsAfterSettingIt() throws Exception {
+		givenUserToken(SmartLaunchTokens.sign(userToken().subject("clinician").build(), SECRET));
+		when(session.getAttribute(AuthenticationByPassFilter.SMART_AUTH_BYPASS)).thenReturn(true);
+		UserContext userContext = mock(UserContext.class);
+		doThrow(new IllegalStateException("no default location")).when(userContext).setLocation(any());
+		context.when(Context::getUserContext).thenReturn(userContext);
+
+		filter.doFilter(request, response, chain);
+
+		verify(response).sendError(eq(HttpServletResponse.SC_UNAUTHORIZED), anyString());
+		verify(session).removeAttribute(AuthenticationByPassFilter.SMART_AUTH_BYPASS);
 		verify(chain, never()).doFilter(any(), any());
 	}
 

@@ -14,7 +14,6 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
-import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
@@ -54,7 +53,7 @@ public class SmartAccessConfirmation extends HttpServlet {
 			res.sendError(HttpServletResponse.SC_BAD_REQUEST);
 			return;
 		}
-		String decodedUrl = URLDecoder.decode(token, StandardCharsets.UTF_8.name());
+		String decodedUrl = SmartLaunchTargets.decodeLaunchTarget(token);
 
 		// A token naming the user goes to this address, so it must be the authorization server's own.
 		if (!SmartLaunchTargets.isAuthorizationServerAddress(decodedUrl)) {
