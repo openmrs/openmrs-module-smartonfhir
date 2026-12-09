@@ -207,6 +207,13 @@
 				<classifier>tests</classifier>
 				<scope>test</scope>
 			</dependency>
+			<!-- The REST module's own resources, which its service resolves on every request a test handles -->
+			<dependency>
+				<groupId>org.openmrs.module</groupId>
+				<artifactId>webservices.rest-omod</artifactId>
+				<version>${webservicesRestVersion}</version>
+				<scope>test</scope>
+			</dependency>
 			<dependency>
 				<groupId>org.openmrs.test</groupId>
 				<artifactId>openmrs-test</artifactId>

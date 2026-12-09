@@ -173,6 +173,18 @@ public class SmartAppServiceImplTest extends BaseModuleContextSensitiveTest {
 		assertEquals("https://vitals.example.org/launch.html", service.getSmartAppByUuid(REGISTERED_UUID).getLaunchUrl());
 	}
 
+	/** Core's OpenmrsMetadataSaveHandler trims the name before this service reads it. */
+	@Test
+	public void saveSmartApp_shouldRefuseANameThatDiffersOnlyByTrailingSpace() {
+		SmartApp padded = service.saveSmartApp(usable("Growth Chart "));
+		assertEquals("Growth Chart", reload(padded.getUuid()).getName());
+
+		ValidationException thrown = assertThrows(ValidationException.class,
+		    () -> service.saveSmartApp(usable("Growth Chart")));
+
+		assertTrue(thrown.getMessage().contains("already registered"), thrown.getMessage());
+	}
+
 	@Test
 	public void saveSmartApp_shouldLetAnAppKeepItsOwnNameWhenEdited() {
 		SmartApp app = service.getSmartAppByUuid(REGISTERED_UUID);

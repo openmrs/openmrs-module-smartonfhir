@@ -56,7 +56,16 @@ public class SmartEhrLaunchServlet extends HttpServlet {
 			return;
 		}
 
-		final SmartApp app = Context.getService(SmartAppService.class).getSmartAppByUuid(appId);
+		final SmartApp app;
+
+		try {
+			app = Context.getService(SmartAppService.class).getSmartAppByUuid(appId);
+		}
+		catch (APIAuthenticationException e) {
+			log.error("Refused a launch: not permitted to read the app registry", e);
+			resp.sendError(HttpStatus.SC_FORBIDDEN, "Not permitted to launch SMART apps");
+			return;
+		}
 
 		if (app == null || app.getRetired()) {
 			// Refused rather than launched: an unregistered app is one this deployment has not permitted.

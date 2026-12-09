@@ -39,8 +39,7 @@ public class SmartAppServiceImpl extends BaseOpenmrsService implements SmartAppS
 
 	@Override
 	public SmartApp saveSmartApp(SmartApp app) {
-		// A registration is what a launch is sent to, so an unusable one is refused on the way in
-		// rather than listed and then failing when a clinician chooses it.
+		// Checked here rather than at launch, so a broken registration is never offered in the list.
 		if (app.getName() == null || app.getName().isBlank()) {
 			throw new ValidationException("A SMART app needs a name");
 		}
@@ -60,8 +59,7 @@ public class SmartAppServiceImpl extends BaseOpenmrsService implements SmartAppS
 		SmartApp existing = dao.getByName(app.getName().trim());
 
 		if (existing != null && !existing.getUuid().equals(app.getUuid())) {
-			// A retired app still holds its name, and is absent from the list a caller just read, so
-			// saying only "already registered" sends them looking for something they cannot see.
+			// Says when the holder is retired, since the default list a caller reads hides it.
 			throw new ValidationException("A SMART app named '" + app.getName().trim() + "' is already registered"
 			        + (existing.getRetired() ? ", though retired; purge it or give this one another name" : ""));
 		}

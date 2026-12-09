@@ -47,8 +47,7 @@ public class SmartAppResource extends MetadataDelegatingCrudResource<SmartApp> {
 			return service().saveSmartApp(app);
 		}
 		catch (ValidationException e) {
-			// A refused registration is the caller's mistake, so it is answered as one rather than as a
-			// serialised exception.
+			// A 400 rather than the 500 an uncaught ValidationException would answer.
 			throw new IllegalRequestException(e.getMessage());
 		}
 	}
@@ -73,8 +72,7 @@ public class SmartAppResource extends MetadataDelegatingCrudResource<SmartApp> {
 			return null;
 		}
 
-		// A chart screen launches by uuid, so it needs no launch URL: where a launch is sent is the
-		// registry's business.
+		// Launch targets stay out of the default rep, which every holder of Get SMART Apps can read.
 		description.addProperty("launchContext");
 
 		if (Representation.FULL.equals(rep)) {

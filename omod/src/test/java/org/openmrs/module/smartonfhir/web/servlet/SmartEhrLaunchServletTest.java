@@ -195,7 +195,7 @@ public class SmartEhrLaunchServletTest {
 
 	@Test
 	public void doGet_shouldEmitALaunchTheAccessConfirmationRedeemsForTheSameClinician() throws Exception {
-		parameters("vitals", PATIENT, null);
+		parameters("vitals", PATIENT, VISIT);
 		when(patientService.getPatientByUuid(PATIENT)).thenReturn(new Patient());
 		when(addressStrategy.determineServerBase(any(), any()))
 		        .thenReturn("https://openmrs.example.org/openmrs/ws/fhir2/R4");
@@ -238,6 +238,7 @@ public class SmartEhrLaunchServletTest {
 			assertNotNull(claims);
 			assertEquals("doctor", claims.getSubject());
 			assertEquals(PATIENT, claims.getClaim(SmartAccessConfirmation.PATIENT_NAME));
+			assertEquals(VISIT, claims.getClaim(SmartAccessConfirmation.VISIT_NAME));
 			assertNotEquals(PATIENT, launch);
 		}
 	}
@@ -273,6 +274,52 @@ public class SmartEhrLaunchServletTest {
 		serve();
 
 		verify(response).sendError(eq(HttpStatus.SC_INTERNAL_SERVER_ERROR), anyString());
+		verify(response, never()).sendRedirect(anyString());
+	}
+
+	@Test
+	public void doGet_shouldRefuseALaunchWithNoAppId() throws Exception {
+		parameters(" ", PATIENT, null);
+
+		serve();
+
+		verify(response).sendError(eq(HttpStatus.SC_BAD_REQUEST), anyString());
+		verify(response, never()).sendRedirect(anyString());
+	}
+
+	@Test
+	public void doGet_shouldRefuseALaunchForAnAppThatIsNotRegistered() throws Exception {
+		parameters("not-registered", PATIENT, null);
+
+		serve();
+
+		verify(response).sendError(eq(HttpStatus.SC_NOT_FOUND), anyString());
+		verify(response, never()).sendRedirect(anyString());
+	}
+
+	@Test
+	public void doGet_shouldRefuseALaunchForARetiredApp() throws Exception {
+		patientApp.setRetired(true);
+		parameters("vitals", PATIENT, null);
+		lenient().when(patientService.getPatientByUuid(PATIENT)).thenReturn(new Patient());
+		lenient().when(addressStrategy.determineServerBase(any(), any()))
+		        .thenReturn("https://openmrs.example.org/openmrs/ws/fhir2/R4");
+		lenient().when(response.encodeRedirectURL(anyString())).thenAnswer(invocation -> invocation.getArgument(0));
+
+		serve();
+
+		verify(response).sendError(eq(HttpStatus.SC_NOT_FOUND), anyString());
+		verify(response, never()).sendRedirect(anyString());
+	}
+
+	@Test
+	public void doGet_shouldRefuseALaunchWhenTheRegistryCannotBeRead() throws Exception {
+		parameters("vitals", PATIENT, null);
+		when(smartAppService.getSmartAppByUuid("vitals")).thenThrow(new APIAuthenticationException("no privilege"));
+
+		serve();
+
+		verify(response).sendError(eq(HttpStatus.SC_FORBIDDEN), anyString());
 		verify(response, never()).sendRedirect(anyString());
 	}
 
