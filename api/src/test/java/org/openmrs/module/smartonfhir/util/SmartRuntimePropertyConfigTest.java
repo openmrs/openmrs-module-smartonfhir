@@ -34,6 +34,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openmrs.api.context.Context;
+import org.openmrs.module.smartonfhir.SMARTonFHIRActivator;
 import org.openmrs.module.smartonfhir.model.SmartOAuth2Config;
 
 /**
@@ -84,6 +85,19 @@ public class SmartRuntimePropertyConfigTest {
 	@Test
 	public void getConfig_shouldRefuseAnIssuerWithNoAudience() {
 		runtimeProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs");
+
+		assertThat(SmartOAuth2ConfigHolder.getConfig(), nullValue());
+	}
+
+	/** Runtime properties change only on a restart, so reading them again would only repeat the log. */
+	@Test
+	public void getConfig_shouldNotReadAgainAfterAnUnusableConfiguration() {
+		runtimeProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs");
+		assertThat(SmartOAuth2ConfigHolder.getConfig(), nullValue());
+
+		Properties properties = Context.getRuntimeProperties();
+		properties.setProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://ehr.example.org/openmrs/ws/fhir2/R4");
+		Context.setRuntimeProperties(properties);
 
 		assertThat(SmartOAuth2ConfigHolder.getConfig(), nullValue());
 	}
@@ -334,5 +348,25 @@ public class SmartRuntimePropertyConfigTest {
 	@Test
 	public void getSecretKey_shouldGiveNullWhenNoSecretIsSet() {
 		assertThat(SmartSecretKeyHolder.getSecretKey(), nullValue());
+	}
+
+	@Test
+	public void getSecretKey_shouldNotDecodeAgainAfterAnInvalidSecret() {
+		runtimeProperty(SmartSecretKeyHolder.SECRET_RUNTIME_PROPERTY, "not base64!");
+		assertThat(SmartSecretKeyHolder.getSecretKey(), nullValue());
+
+		runtimeProperty(SmartSecretKeyHolder.SECRET_RUNTIME_PROPERTY, SECRET);
+
+		assertThat(SmartSecretKeyHolder.getSecretKey(), nullValue());
+	}
+
+	@Test
+	public void started_shouldResolveTheLaunchSecret() {
+		runtimeProperty(SmartSecretKeyHolder.SECRET_RUNTIME_PROPERTY, SECRET);
+		new SMARTonFHIRActivator().started();
+
+		Context.setRuntimeProperties(new Properties());
+
+		assertThat(SmartSecretKeyHolder.getSecretKey(), is(new byte[32]));
 	}
 }

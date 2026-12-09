@@ -25,11 +25,14 @@ public class SmartSecretKeyHolder {
 
 	private static volatile byte[] secretKey = null;
 
+	private static volatile boolean loadAttempted = false;
+
 	public static byte[] getSecretKey() {
-		if (secretKey == null) {
+		if (!loadAttempted) {
 			synchronized (SmartSecretKeyHolder.class) {
-				if (secretKey == null) {
+				if (!loadAttempted) {
 					loadSecretKey();
+					loadAttempted = true;
 				}
 			}
 		}
@@ -40,6 +43,7 @@ public class SmartSecretKeyHolder {
 	/** Discards the cached secret so the next read reloads it. */
 	static synchronized void reset() {
 		secretKey = null;
+		loadAttempted = false;
 	}
 
 	private static void loadSecretKey() {

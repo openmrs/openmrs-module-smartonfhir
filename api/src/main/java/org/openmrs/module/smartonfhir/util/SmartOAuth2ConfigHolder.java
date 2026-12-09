@@ -74,8 +74,7 @@ public class SmartOAuth2ConfigHolder {
 			synchronized (SmartOAuth2ConfigHolder.class) {
 				if (!loadAttempted) {
 					load();
-					// Latched on success only, so an unusable configuration is read again on the next lookup.
-					loadAttempted = config != null;
+					loadAttempted = true;
 				}
 			}
 		}

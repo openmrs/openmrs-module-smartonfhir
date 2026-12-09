@@ -11,11 +11,18 @@ package org.openmrs.module.smartonfhir;
 
 import lombok.extern.slf4j.Slf4j;
 import org.openmrs.module.BaseModuleActivator;
+import org.openmrs.module.smartonfhir.util.SmartSecretKeyHolder;
 
 /**
  * This class contains the logic that is run every time this module is either started or shutdown
  */
 @Slf4j
 public class SMARTonFHIRActivator extends BaseModuleActivator {
-	
+
+	/** Reads the launch secret now, so a missing or invalid one is logged at startup. */
+	@Override
+	public void started() {
+		// The configuration is already resolved by SmartConfigServlet.init, so it is not read here too.
+		SmartSecretKeyHolder.getSecretKey();
+	}
 }
