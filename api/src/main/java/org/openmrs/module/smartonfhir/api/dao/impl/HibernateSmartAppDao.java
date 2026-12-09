@@ -13,16 +13,16 @@ import java.util.List;
 
 import lombok.Setter;
 import org.hibernate.Criteria;
+import org.hibernate.SessionFactory;
 import org.hibernate.criterion.Order;
 import org.hibernate.criterion.Restrictions;
-import org.openmrs.api.db.hibernate.DbSessionFactory;
 import org.openmrs.module.smartonfhir.api.dao.SmartAppDao;
 import org.openmrs.module.smartonfhir.model.SmartApp;
 
 @Setter
 public class HibernateSmartAppDao implements SmartAppDao {
 
-	private DbSessionFactory sessionFactory;
+	private SessionFactory sessionFactory;
 
 	@Override
 	public SmartApp getByUuid(String uuid) {

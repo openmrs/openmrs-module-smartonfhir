@@ -23,7 +23,7 @@
 
     <bean id="smartAppDao" class="org.openmrs.module.smartonfhir.api.dao.impl.HibernateSmartAppDao">
         <property name="sessionFactory">
-            <ref bean="dbSessionFactory"/>
+            <ref bean="sessionFactory"/>
         </property>
     </bean>
 
