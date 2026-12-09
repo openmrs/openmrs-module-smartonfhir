@@ -587,7 +587,7 @@
 		<openmrsPlatformToolsVersion>2.8.8</openmrsPlatformToolsVersion>
 		<fhir2Version>4.2.0</fhir2Version>
 		<authenticationVersion>2.3.0</authenticationVersion>
-		<nimbusVersion>9.48</nimbusVersion>
+		<nimbusVersion>10.0.2</nimbusVersion>
 		<junitVersion>5.11.4</junitVersion>
 		<mockitoVersion>5.14.2</mockitoVersion>
 		<caffeineVersion>2.9.3</caffeineVersion>
