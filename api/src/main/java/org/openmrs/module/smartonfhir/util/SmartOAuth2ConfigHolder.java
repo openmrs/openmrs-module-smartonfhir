@@ -12,6 +12,7 @@ package org.openmrs.module.smartonfhir.util;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 
@@ -123,97 +124,44 @@ public class SmartOAuth2ConfigHolder {
 		final Properties properties = Context.getRuntimeProperties();
 		final List<String> applied = new ArrayList<>();
 
-		final String issuer = trimmed(properties.getProperty(ISSUER_PROPERTY));
-		if (issuer != null) {
-			target.setIssuer(issuer);
-			applied.add(ISSUER_PROPERTY);
-		}
-
-		final String audience = trimmed(properties.getProperty(AUDIENCE_PROPERTY));
-		if (audience != null) {
-			target.setAudience(audience);
-			applied.add(AUDIENCE_PROPERTY);
-		}
-
-		final String jwksUri = trimmed(properties.getProperty(JWKS_URI_PROPERTY));
-		if (jwksUri != null) {
-			target.setJwksUri(jwksUri);
-			applied.add(JWKS_URI_PROPERTY);
-		}
-
-		final String advertisedJwksUri = trimmed(properties.getProperty(ADVERTISED_JWKS_URI_PROPERTY));
-		if (advertisedJwksUri != null) {
-			target.setAdvertisedJwksUri(advertisedJwksUri);
-			applied.add(ADVERTISED_JWKS_URI_PROPERTY);
-		}
-
-		final String usernameClaim = trimmed(properties.getProperty(USERNAME_CLAIM_PROPERTY));
-		if (usernameClaim != null) {
-			target.setUsernameClaim(usernameClaim);
-			applied.add(USERNAME_CLAIM_PROPERTY);
-		}
-
-		final String algorithms = trimmed(properties.getProperty(SIGNATURE_ALGORITHMS_PROPERTY));
-		if (algorithms != null) {
-			target.setSignatureAlgorithms(algorithms);
-			applied.add(SIGNATURE_ALGORITHMS_PROPERTY);
-		}
-
-		// Introspection is never derived, so a property is the only way to advertise one at all.
-		applyEndpoints(properties, target, applied);
-		applySeconds(properties, CLOCK_SKEW_PROPERTY, 0, target::setAllowedClockSkewSeconds,
+		applyText(properties, ISSUER_PROPERTY, target::setIssuer, applied);
+		applyText(properties, AUDIENCE_PROPERTY, target::setAudience, applied);
+		applyText(properties, JWKS_URI_PROPERTY, target::setJwksUri, applied);
+		applyText(properties, ADVERTISED_JWKS_URI_PROPERTY, target::setAdvertisedJwksUri, applied);
+		applyText(properties, USERNAME_CLAIM_PROPERTY, target::setUsernameClaim, applied);
+		applyText(properties, SIGNATURE_ALGORITHMS_PROPERTY, target::setSignatureAlgorithms, applied);
+		applyText(properties, AUTHORIZATION_ENDPOINT_PROPERTY, target::setAuthorizationEndpoint, applied);
+		applyText(properties, TOKEN_ENDPOINT_PROPERTY, target::setTokenEndpoint, applied);
+		applyText(properties, INTROSPECTION_ENDPOINT_PROPERTY, target::setIntrospectionEndpoint, applied);
+		applyText(properties, REVOCATION_ENDPOINT_PROPERTY, target::setRevocationEndpoint, applied);
+		applyText(properties, REGISTRATION_ENDPOINT_PROPERTY, target::setRegistrationEndpoint, applied);
+		applyText(properties, END_SESSION_ENDPOINT_PROPERTY, target::setEndSessionEndpoint, applied);
+		applySeconds(properties, CLOCK_SKEW_PROPERTY, 0, Integer.MAX_VALUE, target::setAllowedClockSkewSeconds,
 		    target::getAllowedClockSkewSeconds, applied);
-		// Zero would reach the connection as a timeout that waits forever.
-		applySeconds(properties, DISCOVERY_TIMEOUT_PROPERTY, 1, target::setDiscoveryTimeoutSeconds,
+		// Multiplied into an int of milliseconds, where zero waits forever and a higher maximum overflows.
+		applySeconds(properties, DISCOVERY_TIMEOUT_PROPERTY, 1, Integer.MAX_VALUE / 1000, target::setDiscoveryTimeoutSeconds,
 		    target::getDiscoveryTimeoutSeconds, applied);
-		applySeconds(properties, JWKS_CACHE_PROPERTY, 0, target::setJwksCacheSeconds, target::getJwksCacheSeconds, applied);
+		applySeconds(properties, JWKS_CACHE_PROPERTY, 0, Integer.MAX_VALUE, target::setJwksCacheSeconds,
+		    target::getJwksCacheSeconds, applied);
 
 		return applied;
 	}
 
-	private static void applyEndpoints(Properties properties, SmartOAuth2Config target, List<String> applied) {
-		final String authorization = trimmed(properties.getProperty(AUTHORIZATION_ENDPOINT_PROPERTY));
-		if (authorization != null) {
-			target.setAuthorizationEndpoint(authorization);
-			applied.add(AUTHORIZATION_ENDPOINT_PROPERTY);
-		}
+	/** Applies a property that is set and not blank, since blank is how an unset variable arrives. */
+	private static void applyText(Properties properties, String property, Consumer<String> setter, List<String> applied) {
+		final String text = trimmed(properties.getProperty(property));
 
-		final String token = trimmed(properties.getProperty(TOKEN_ENDPOINT_PROPERTY));
-		if (token != null) {
-			target.setTokenEndpoint(token);
-			applied.add(TOKEN_ENDPOINT_PROPERTY);
-		}
-
-		final String introspection = trimmed(properties.getProperty(INTROSPECTION_ENDPOINT_PROPERTY));
-		if (introspection != null) {
-			target.setIntrospectionEndpoint(introspection);
-			applied.add(INTROSPECTION_ENDPOINT_PROPERTY);
-		}
-
-		final String revocation = trimmed(properties.getProperty(REVOCATION_ENDPOINT_PROPERTY));
-		if (revocation != null) {
-			target.setRevocationEndpoint(revocation);
-			applied.add(REVOCATION_ENDPOINT_PROPERTY);
-		}
-
-		final String registration = trimmed(properties.getProperty(REGISTRATION_ENDPOINT_PROPERTY));
-		if (registration != null) {
-			target.setRegistrationEndpoint(registration);
-			applied.add(REGISTRATION_ENDPOINT_PROPERTY);
-		}
-
-		final String endSession = trimmed(properties.getProperty(END_SESSION_ENDPOINT_PROPERTY));
-		if (endSession != null) {
-			target.setEndSessionEndpoint(endSession);
-			applied.add(END_SESSION_ENDPOINT_PROPERTY);
+		if (text != null) {
+			setter.accept(text);
+			applied.add(property);
 		}
 	}
 
 	/**
-	 * Applies a whole number of seconds no lower than {@code minimum}. Any other value is logged and
-	 * refused rather than coerced, so a deployment is told that the default still stands.
+	 * Applies a whole number of seconds from {@code minimum} to {@code maximum}. Any other value is
+	 * logged and refused rather than coerced, so a deployment is told that the default still stands.
 	 */
-	private static void applySeconds(Properties properties, String property, int minimum, IntConsumer setter,
+	private static void applySeconds(Properties properties, String property, int minimum, int maximum, IntConsumer setter,
 	        IntSupplier currentValue, List<String> applied) {
 		final String text = trimmed(properties.getProperty(property));
 
@@ -234,6 +182,12 @@ public class SmartOAuth2ConfigHolder {
 		if (seconds < minimum) {
 			log.error("Ignoring {}={}: it is below the minimum of {}, so the default of {} stands", property, seconds,
 			    minimum, currentValue.getAsInt());
+			return;
+		}
+
+		if (seconds > maximum) {
+			log.error("Ignoring {}={}: it is above the maximum of {}, so the default of {} stands", property, seconds,
+			    maximum, currentValue.getAsInt());
 			return;
 		}
 

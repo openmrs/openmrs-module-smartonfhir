@@ -10,15 +10,26 @@
 package org.openmrs.module.smartonfhir.util;
 
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.endsWith;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
+import static org.hamcrest.Matchers.startsWith;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.Properties;
 
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -99,6 +110,20 @@ public class SmartRuntimePropertyConfigTest {
 		runtimeProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "");
 
 		assertThat(SmartOAuth2ConfigHolder.getConfig(), nullValue());
+	}
+
+	/** Setting a property empty is the only way the image unsets it, so the default must stand. */
+	@Test
+	public void getConfig_shouldKeepTheDefaultsForBlankOptionalProperties() {
+		runtimeProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs");
+		runtimeProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://openmrs.example.org/ws/fhir2/R4");
+		runtimeProperty(SmartOAuth2ConfigHolder.USERNAME_CLAIM_PROPERTY, "");
+		runtimeProperty(SmartOAuth2ConfigHolder.AUTHORIZATION_ENDPOINT_PROPERTY, "  ");
+
+		SmartOAuth2Config config = SmartOAuth2ConfigHolder.getConfig();
+
+		assertEquals("preferred_username", config.getUsernameClaim());
+		assertThat(config.getAuthorizationEndpoint(), nullValue());
 	}
 
 	@Test
@@ -193,6 +218,25 @@ public class SmartRuntimePropertyConfigTest {
 		assertEquals(0, config.getAllowedClockSkewSeconds());
 	}
 
+	/** In milliseconds this would overflow an int, to zero or below, which waits forever or throws. */
+	@Test
+	public void getConfig_shouldRefuseADiscoveryTimeoutAboveItsMaximum() {
+		runtimeProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs");
+		runtimeProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://openmrs.example.org/ws/fhir2/R4");
+		runtimeProperty(SmartOAuth2ConfigHolder.DISCOVERY_TIMEOUT_PROPERTY, "2147484");
+
+		assertEquals(10, SmartOAuth2ConfigHolder.getConfig().getDiscoveryTimeoutSeconds(), "the default must stand");
+	}
+
+	@Test
+	public void getConfig_shouldAcceptADiscoveryTimeoutAtItsMaximum() {
+		runtimeProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs");
+		runtimeProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://openmrs.example.org/ws/fhir2/R4");
+		runtimeProperty(SmartOAuth2ConfigHolder.DISCOVERY_TIMEOUT_PROPERTY, "2147483");
+
+		assertEquals(2147483, SmartOAuth2ConfigHolder.getConfig().getDiscoveryTimeoutSeconds());
+	}
+
 	/**
 	 * These names are what the distro's OMRS_EXTRA_* variables become, so renaming one breaks
 	 * deployments.
@@ -233,6 +277,44 @@ public class SmartRuntimePropertyConfigTest {
 		assertEquals("ES256", config.getSignatureAlgorithms());
 		assertEquals(4, config.getDiscoveryTimeoutSeconds());
 		assertEquals(600, config.getJwksCacheSeconds());
+	}
+
+	/**
+	 * The startup line is how a deployment sees which of its keys took, so a refused one must not
+	 * appear.
+	 */
+	@Test
+	public void getConfig_shouldLogOnlyThePropertiesItApplied() {
+		runtimeProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs");
+		runtimeProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://openmrs.example.org/ws/fhir2/R4");
+		runtimeProperty(SmartOAuth2ConfigHolder.TOKEN_ENDPOINT_PROPERTY, "https://kc.example.org/token");
+		runtimeProperty(SmartOAuth2ConfigHolder.DISCOVERY_TIMEOUT_PROPERTY, "0");
+		runtimeProperty(SmartOAuth2ConfigHolder.JWKS_CACHE_PROPERTY, "600");
+
+		List<String> messages = new ArrayList<>();
+		AbstractAppender appender = new AbstractAppender("capture", null, null, true, Property.EMPTY_ARRAY) {
+
+			@Override
+			public void append(LogEvent event) {
+				messages.add(event.getMessage().getFormattedMessage());
+			}
+		};
+		appender.start();
+		Logger logger = (Logger) LogManager.getLogger(SmartOAuth2ConfigHolder.class);
+		Level previousLevel = logger.getLevel();
+		logger.addAppender(appender);
+		logger.setLevel(Level.INFO);
+		try {
+			SmartOAuth2ConfigHolder.getConfig();
+		}
+		finally {
+			logger.removeAppender(appender);
+			logger.setLevel(previousLevel);
+		}
+
+		assertThat(messages,
+		    hasItem(endsWith("from smart.issuer, smart.audience, smart.token.endpoint, smart.jwks.cache.seconds")));
+		assertThat(messages, hasItem(startsWith("Ignoring smart.discovery.timeout.seconds=0: it is below the minimum")));
 	}
 
 	@Test
