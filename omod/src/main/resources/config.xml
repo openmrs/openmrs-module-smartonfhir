@@ -32,7 +32,17 @@
 	<require_modules>
 		<require_module version="${fhir2Version}">org.openmrs.module.fhir2</require_module>
 		<require_module version="${authenticationVersion}">org.openmrs.module.authentication</require_module>
+		<require_module version="${webservicesRestVersion}">org.openmrs.module.webservices.rest</require_module>
 	</require_modules>
+
+	<privilege>
+		<name>Get SMART Apps</name>
+		<description>Able to read the SMART apps this deployment permits to be launched</description>
+	</privilege>
+	<privilege>
+		<name>Manage SMART Apps</name>
+		<description>Able to register, change and retire the SMART apps that may be launched</description>
+	</privilege>
 
 	<servlet>
 		<servlet-name>smartConfig</servlet-name>
@@ -55,8 +65,8 @@
 	</servlet>
 
 	<servlet>
-		<servlet-name>smartAppSelectorServlet</servlet-name>
-		<servlet-class>org.openmrs.module.smartonfhir.web.servlet.SmartAppSelectorServlet</servlet-class>
+		<servlet-name>smartPatientSelection</servlet-name>
+		<servlet-class>org.openmrs.module.smartonfhir.web.servlet.SmartPatientSelectionServlet</servlet-class>
 	</servlet>
 
 	<!-- Ahead of the bearer filter, so its 401s carry the CORS headers a browser app needs to read them. -->
@@ -102,7 +112,7 @@
 		<filter-class>org.openmrs.module.smartonfhir.web.filter.AuthenticationByPassFilter</filter-class>
 		<init-param>
 			<param-name>validUrls</param-name>
-			<param-value>/smartonfhir/smartAccessConfirmation,/ms/smartAccessConfirmation,/ms/smartLaunchOptionSelected</param-value>
+			<param-value>/smartonfhir/smartAccessConfirmation,/ms/smartAccessConfirmation,/ms/smartLaunchOptionSelected,/ms/smartPatientSelection</param-value>
 		</init-param>
 	</filter>
 	<filter-mapping>
@@ -111,6 +121,8 @@
 		<url-pattern>/ms/smartAccessConfirmation</url-pattern>
 		<url-pattern>/ms/smartAccessConfirmation/*</url-pattern>
 		<url-pattern>/ms/smartLaunchOptionSelected</url-pattern>
+		<!-- Without it the picker loses the launch token; SmartPatientSelectionServlet says why. -->
+		<url-pattern>/ms/smartPatientSelection</url-pattern>
 	</filter-mapping>
 
 	<filter>
@@ -121,12 +133,6 @@
 		<filter-name>smartForwardingFilter</filter-name>
 		<url-pattern>/ws/fhir2</url-pattern>
 		<url-pattern>/ws/fhir2/*</url-pattern>
-		<url-pattern>/ms/smartEhrLaunchServlet</url-pattern>
-		<url-pattern>/ms/smartEhrLaunchServlet/*</url-pattern>
-		<url-pattern>/ms/smartAppSelectorServlet/</url-pattern>
-		<url-pattern>/ms/smartAppSelectorServlet/*</url-pattern>
-		<url-pattern>/ms/smartAccessConfirmation</url-pattern>
-		<url-pattern>/ms/smartAccessConfirmation/*</url-pattern>
 		<url-pattern>/smartonfhir/smartAccessConfirmation</url-pattern>
 		<url-pattern>/smartonfhir/smartAccessConfirmation/*</url-pattern>
 	</filter-mapping>
@@ -146,5 +152,7 @@
 		<file>messages_es.properties</file>
 	</messages>
 	<!-- /Internationalization -->
-</module>
 
+	<packagesWithMappedClasses>org.openmrs.module.smartonfhir.model</packagesWithMappedClasses>
+
+</module>
