@@ -73,10 +73,6 @@ and leaves every SMART endpoint dark.
 
 ## Configuration
 
-Three JSON files under `<application data directory>/config`, and the runtime properties that
-override them. Either route works on its own, and they can be mixed — see
-[Configuring from the environment instead](#configuring-from-the-environment-instead).
-
 Everything is a runtime property. There are no configuration files of this module's own: a deployment
 configures it the way it configures OpenMRS, in `openmrs-runtime.properties`, and a container needs no
 volume for any of it. A misspelled property is not applied, and for the app registry it is also
@@ -175,10 +171,10 @@ The database rather than configuration because a registry that needs a restart t
 nobody maintains: runtime properties are read once at startup, and five keys per app does not scale
 past a demonstration.
 
-### Configuring from the environment instead
+### Configuring from the environment
 
-Every key in the two files above that a container is likely to set has a runtime property, so a
-deployment need not write JSON into a volume to say two strings. In `openmrs-runtime.properties`:
+A container sets the same runtime properties through its environment, so no file need be written
+into a volume. In `openmrs-runtime.properties` they read:
 
 ```properties
 smart.issuer=https://keycloak.example.org/realms/openmrs
