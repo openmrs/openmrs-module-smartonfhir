@@ -26,6 +26,7 @@ import org.openmrs.module.smartonfhir.util.SmartLaunchContextService;
 import org.openmrs.module.smartonfhir.util.SmartLaunchTokens;
 import org.openmrs.module.smartonfhir.util.SmartSecretKeyHolder;
 import org.openmrs.module.smartonfhir.web.filter.AuthenticationByPassFilter;
+import org.openmrs.module.smartonfhir.web.util.SmartFhirUser;
 import org.openmrs.module.smartonfhir.web.util.SmartLaunchTargets;
 
 @Slf4j
@@ -34,6 +35,8 @@ public class SmartAccessConfirmation extends HttpServlet {
 	public static final String PATIENT_NAME = "patient";
 
 	public static final String VISIT_NAME = "visit";
+
+	public static final String FHIR_USER_NAME = "fhirUser";
 
 	public void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException {
 		// The authorization server needs only the app token, so a session the bypass filter opened ends here.
@@ -86,6 +89,13 @@ public class SmartAccessConfirmation extends HttpServlet {
 		}
 		if (smartSession.getVisitUuid() != null) {
 			claims.claim(VISIT_NAME, smartSession.getVisitUuid());
+		}
+
+		// The id_token's fhirUser claim, which only OpenMRS can resolve to a Practitioner.
+		String fhirUser = SmartFhirUser.reference(user);
+
+		if (fhirUser != null) {
+			claims.claim(FHIR_USER_NAME, fhirUser);
 		}
 
 		String appToken = SmartLaunchTokens.sign(claims.build(), SmartSecretKeyHolder.getSecretKey());
