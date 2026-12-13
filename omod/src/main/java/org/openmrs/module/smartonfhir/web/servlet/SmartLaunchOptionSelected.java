@@ -90,11 +90,7 @@ public class SmartLaunchOptionSelected extends HttpServlet {
 		}
 
 		// The same claim the EHR launch carries, so the fhirUser scope is honoured here too.
-		String fhirUser = SmartFhirUser.reference(Context.getAuthenticatedUser());
-
-		if (fhirUser != null) {
-			claims.claim(SmartAccessConfirmation.FHIR_USER_NAME, fhirUser);
-		}
+		claims.claim(SmartAccessConfirmation.FHIR_USER_NAME, SmartFhirUser.reference(Context.getAuthenticatedUser()));
 
 		String appToken = SmartLaunchTokens.sign(claims.build(), SmartSecretKeyHolder.getSecretKey());
 

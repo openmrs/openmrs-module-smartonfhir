@@ -10,6 +10,8 @@
 package org.openmrs.module.smartonfhir.web.servlet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -42,6 +44,7 @@ import org.mockito.quality.Strictness;
 import org.openmrs.Person;
 import org.openmrs.Provider;
 import org.openmrs.User;
+import org.openmrs.api.APIException;
 import org.openmrs.api.ProviderService;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.smartonfhir.model.SmartOAuth2Config;
@@ -152,11 +155,27 @@ public class SmartLaunchOptionSelectedTest {
 		Provider provider = new Provider();
 		provider.setUuid("provider-uuid");
 		ProviderService providerService = mock(ProviderService.class);
-		when(providerService.getProvidersByPerson(clinician.getPerson())).thenReturn(Collections.singletonList(provider));
+		when(providerService.getProvidersByPerson(clinician.getPerson(), false))
+		        .thenReturn(Collections.singletonList(provider));
 		context.when(Context::getProviderService).thenReturn(providerService);
 
 		assertEquals("Practitioner/provider-uuid",
 		    signedClaimsFor(clinician).getClaim(SmartAccessConfirmation.FHIR_USER_NAME));
+	}
+
+	@Test
+	public void doGet_shouldLeaveOutTheFhirUserWhenTheProvidersCannotBeRead() throws Exception {
+		User clinician = new User();
+		clinician.setPerson(new Person());
+		ProviderService providerService = mock(ProviderService.class);
+		when(providerService.getProvidersByPerson(clinician.getPerson(), false))
+		        .thenThrow(new APIException("database down"));
+		context.when(Context::getProviderService).thenReturn(providerService);
+
+		JWTClaimsSet claims = signedClaimsFor(clinician);
+
+		assertNotNull(claims);
+		assertFalse(claims.getClaims().containsKey(SmartAccessConfirmation.FHIR_USER_NAME));
 	}
 
 	@Test

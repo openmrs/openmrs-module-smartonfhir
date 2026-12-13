@@ -25,6 +25,8 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmrs.api.context.Context;
+import org.openmrs.module.fhir2.web.util.FhirVersionUtils;
+import org.openmrs.module.fhir2.web.util.FhirVersionUtils.FhirVersion;
 
 /** The address is sent to the app as {@code iss}, and the app sends the clinician's token there. */
 @ExtendWith(MockitoExtension.class)
@@ -53,13 +55,19 @@ public class FhirBaseAddressStrategyTest {
 
 	@Test
 	public void getFhirBaseUrl_shouldAskFhir2AsIfAddressedToTheFhirApi() {
-		when(request.getContextPath()).thenReturn("/openmrs");
+		assertEquals(FhirVersion.R3, versionFhir2ReadsFor("R3"));
+		assertEquals(FhirVersion.R4, versionFhir2ReadsFor(null));
+	}
 
-		baseUrlFor("R3");
+	private FhirVersion versionFhir2ReadsFor(String fhirVersion) {
+		when(request.getContextPath()).thenReturn("/openmrs");
+		Mockito.clearInvocations(addressStrategy);
+
+		baseUrlFor(fhirVersion);
 
 		ArgumentCaptor<HttpServletRequest> asked = ArgumentCaptor.forClass(HttpServletRequest.class);
 		verify(addressStrategy).determineServerBase(any(), asked.capture());
-		assertEquals("/openmrs/ws/fhir2/R3", asked.getValue().getRequestURI());
+		return FhirVersionUtils.getFhirVersion(asked.getValue());
 	}
 
 	private String baseUrlFor(String fhirVersion) {

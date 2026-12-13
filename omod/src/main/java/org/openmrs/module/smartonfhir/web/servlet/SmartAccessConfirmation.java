@@ -91,12 +91,8 @@ public class SmartAccessConfirmation extends HttpServlet {
 			claims.claim(VISIT_NAME, smartSession.getVisitUuid());
 		}
 
-		// The id_token's fhirUser claim, which only OpenMRS can resolve to a Practitioner.
-		String fhirUser = SmartFhirUser.reference(user);
-
-		if (fhirUser != null) {
-			claims.claim(FHIR_USER_NAME, fhirUser);
-		}
+		// The id_token's fhirUser claim; Nimbus leaves a null one out of the token.
+		claims.claim(FHIR_USER_NAME, SmartFhirUser.reference(user));
 
 		String appToken = SmartLaunchTokens.sign(claims.build(), SmartSecretKeyHolder.getSecretKey());
 

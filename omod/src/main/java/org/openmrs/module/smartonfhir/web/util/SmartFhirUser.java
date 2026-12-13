@@ -21,47 +21,37 @@ import org.openmrs.util.PrivilegeConstants;
 @Slf4j
 public class SmartFhirUser {
 
+	private static final String PRACTITIONER = "Practitioner/";
+
 	private SmartFhirUser() {
 	}
 
 	/**
-	 * The {@code Practitioner} reference for a user, or null when there is no user. An account with an
-	 * active provider record is named by the one with the lowest provider id, the order
-	 * {@code ProviderService} lists them in; any other account by its own uuid, which FHIR2 also serves
-	 * as a {@code Practitioner}. Reading providers runs under a proxy privilege removed immediately
-	 * afterwards.
+	 * The {@code Practitioner} reference for a user, or null when there is no user or its providers
+	 * cannot be read. An account with an active provider record is named by the one with the lowest
+	 * provider id, the order {@code ProviderService} lists them in; any other account by its own uuid,
+	 * which FHIR2 also serves as a {@code Practitioner}. Reading providers runs under a proxy privilege
+	 * removed immediately afterwards.
 	 */
 	public static String reference(User user) {
 		if (user == null) {
 			return null;
 		}
 
-		String providerUuid = activeProviderUuid(user);
-
-		return "Practitioner/" + (providerUuid != null ? providerUuid : user.getUuid());
-	}
-
-	private static String activeProviderUuid(User user) {
 		if (user.getPerson() == null) {
-			return null;
+			return PRACTITIONER + user.getUuid();
 		}
 
 		Context.addProxyPrivilege(PrivilegeConstants.GET_PROVIDERS);
 
 		try {
-			Collection<Provider> providers = Context.getProviderService().getProvidersByPerson(user.getPerson());
+			Collection<Provider> providers = Context.getProviderService().getProvidersByPerson(user.getPerson(), false);
 
-			for (Provider provider : providers) {
-				if (!provider.getRetired() && provider.getUuid() != null) {
-					return provider.getUuid();
-				}
-			}
-
-			return null;
+			return PRACTITIONER + (providers.isEmpty() ? user.getUuid() : providers.iterator().next().getUuid());
 		}
 		catch (Exception e) {
-			// A launch that works is worth more than naming the provider over the account.
-			log.warn("Could not read the providers of {}; fhirUser will name the account instead", user.getUsername(), e);
+			// Naming the account instead would give this clinician a second identity.
+			log.warn("Could not read the providers of {}; the launch will carry no fhirUser claim", user.getUsername(), e);
 			return null;
 		}
 		finally {

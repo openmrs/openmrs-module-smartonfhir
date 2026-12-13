@@ -96,6 +96,14 @@ public class SmartConfigServletTest {
 	}
 
 	@Test
+	public void doGet_shouldAdvertiseThePatientContextForBothLaunches() throws Exception {
+		List<String> capabilities = (List<String>) serve(null).get("capabilities");
+
+		assertThat(capabilities, hasItem("context-ehr-patient"));
+		assertThat(capabilities, hasItem("context-standalone-patient"));
+	}
+
+	@Test
 	public void doGet_shouldAdvertiseTheEncounterContextOnlyForAnEhrLaunch() throws Exception {
 		List<String> capabilities = (List<String>) serve(null).get("capabilities");
 

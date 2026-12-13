@@ -12,6 +12,7 @@ package org.openmrs.module.smartonfhir.web.util;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -65,7 +66,8 @@ public class SmartFhirUserTest {
 
 	@Test
 	public void reference_shouldNameTheActiveProvider() {
-		givenProviders(provider("retired-uuid", true), provider("active-uuid", false));
+		givenProvidersIncludingRetired(provider("retired-uuid", true), provider("active-uuid", false));
+		givenActiveProviders(provider("active-uuid", false));
 
 		assertEquals("Practitioner/active-uuid", SmartFhirUser.reference(user));
 		assertTheProxyPrivilegeWasRemoved();
@@ -73,7 +75,8 @@ public class SmartFhirUserTest {
 
 	@Test
 	public void reference_shouldNameTheAccountWhenItsOnlyProviderIsRetired() {
-		givenProviders(provider("retired-uuid", true));
+		givenProvidersIncludingRetired(provider("retired-uuid", true));
+		givenActiveProviders();
 
 		assertEquals("Practitioner/" + user.getUuid(), SmartFhirUser.reference(user));
 		assertTheProxyPrivilegeWasRemoved();
@@ -81,17 +84,19 @@ public class SmartFhirUserTest {
 
 	@Test
 	public void reference_shouldNameTheAccountWhenItHasNoProvider() {
-		givenProviders();
+		givenActiveProviders();
 
 		assertEquals("Practitioner/" + user.getUuid(), SmartFhirUser.reference(user));
 		assertTheProxyPrivilegeWasRemoved();
 	}
 
 	@Test
-	public void reference_shouldNameTheAccountWhenTheProvidersCannotBeRead() {
-		when(providerService.getProvidersByPerson(any(Person.class))).thenThrow(new APIException("database down"));
+	public void reference_shouldNameNoOneWhenTheProvidersCannotBeRead() {
+		// The account's uuid would be a second identity for a clinician who has a provider.
+		when(providerService.getProvidersByPerson(any(Person.class), anyBoolean()))
+		        .thenThrow(new APIException("database down"));
 
-		assertEquals("Practitioner/" + user.getUuid(), SmartFhirUser.reference(user));
+		assertNull(SmartFhirUser.reference(user));
 		assertTheProxyPrivilegeWasRemoved();
 	}
 
@@ -108,8 +113,12 @@ public class SmartFhirUserTest {
 		assertNull(SmartFhirUser.reference(null));
 	}
 
-	private void givenProviders(Provider... providers) {
-		when(providerService.getProvidersByPerson(user.getPerson())).thenReturn(Arrays.asList(providers));
+	private void givenProvidersIncludingRetired(Provider... providers) {
+		when(providerService.getProvidersByPerson(user.getPerson(), true)).thenReturn(Arrays.asList(providers));
+	}
+
+	private void givenActiveProviders(Provider... providers) {
+		when(providerService.getProvidersByPerson(user.getPerson(), false)).thenReturn(Arrays.asList(providers));
 	}
 
 	private static Provider provider(String uuid, boolean retired) {
