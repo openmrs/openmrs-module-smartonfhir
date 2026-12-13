@@ -181,6 +181,10 @@ public class SmartLaunchOptionSelectedTest {
 	@Test
 	public void doGet_shouldNameTheCliniciansAccountAsTheFhirUserWithoutAProvider() throws Exception {
 		User clinician = new User();
+		clinician.setPerson(new Person());
+		ProviderService providerService = mock(ProviderService.class);
+		when(providerService.getProvidersByPerson(clinician.getPerson(), false)).thenReturn(Collections.emptyList());
+		context.when(Context::getProviderService).thenReturn(providerService);
 
 		assertEquals("Practitioner/" + clinician.getUuid(),
 		    signedClaimsFor(clinician).getClaim(SmartAccessConfirmation.FHIR_USER_NAME));

@@ -14,7 +14,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 
@@ -74,6 +73,14 @@ public class SmartFhirUserTest {
 	}
 
 	@Test
+	public void reference_shouldNameTheFirstActiveProviderWhenThereAreSeveral() {
+		givenActiveProviders(provider("lowest-id-uuid", false), provider("higher-id-uuid", false));
+
+		assertEquals("Practitioner/lowest-id-uuid", SmartFhirUser.reference(user));
+		assertTheProxyPrivilegeWasRemoved();
+	}
+
+	@Test
 	public void reference_shouldNameTheAccountWhenItsOnlyProviderIsRetired() {
 		givenProvidersIncludingRetired(provider("retired-uuid", true));
 		givenActiveProviders();
@@ -98,14 +105,6 @@ public class SmartFhirUserTest {
 
 		assertNull(SmartFhirUser.reference(user));
 		assertTheProxyPrivilegeWasRemoved();
-	}
-
-	@Test
-	public void reference_shouldNameTheAccountWhenItHasNoPerson() {
-		user.setPerson(null);
-
-		assertEquals("Practitioner/" + user.getUuid(), SmartFhirUser.reference(user));
-		context.verify(() -> Context.addProxyPrivilege(PrivilegeConstants.GET_PROVIDERS), never());
 	}
 
 	@Test

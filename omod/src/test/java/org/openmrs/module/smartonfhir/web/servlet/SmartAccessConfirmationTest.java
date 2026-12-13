@@ -217,6 +217,11 @@ public class SmartAccessConfirmationTest {
 
 	@Test
 	public void doGet_shouldNameTheCliniciansAccountAsTheFhirUserWithoutAProvider() throws Exception {
+		clinician.setPerson(new Person());
+		ProviderService providerService = mock(ProviderService.class);
+		when(providerService.getProvidersByPerson(clinician.getPerson(), false)).thenReturn(Collections.emptyList());
+		context.when(Context::getProviderService).thenReturn(providerService);
+
 		assertEquals("Practitioner/" + clinician.getUuid(), signedClaims().getClaim(SmartAccessConfirmation.FHIR_USER_NAME));
 	}
 

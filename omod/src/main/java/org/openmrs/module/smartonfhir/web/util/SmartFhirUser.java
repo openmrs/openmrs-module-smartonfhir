@@ -38,10 +38,6 @@ public class SmartFhirUser {
 			return null;
 		}
 
-		if (user.getPerson() == null) {
-			return PRACTITIONER + user.getUuid();
-		}
-
 		Context.addProxyPrivilege(PrivilegeConstants.GET_PROVIDERS);
 
 		try {
