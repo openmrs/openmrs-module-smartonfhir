@@ -11,6 +11,7 @@ package org.openmrs.module.smartonfhir.web.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import javax.servlet.http.HttpServletRequest;
@@ -18,6 +19,7 @@ import javax.servlet.http.HttpServletRequest;
 import ca.uhn.fhir.rest.server.IServerAddressStrategy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -47,6 +49,17 @@ public class FhirBaseAddressStrategyTest {
 		assertEquals(UNVERSIONED + "R4", baseUrlFor(null));
 		assertEquals(UNVERSIONED + "R4", baseUrlFor("../../x"));
 		assertEquals(UNVERSIONED + "R4", baseUrlFor("r3"));
+	}
+
+	@Test
+	public void getFhirBaseUrl_shouldAskFhir2AsIfAddressedToTheFhirApi() {
+		when(request.getContextPath()).thenReturn("/openmrs");
+
+		baseUrlFor("R3");
+
+		ArgumentCaptor<HttpServletRequest> asked = ArgumentCaptor.forClass(HttpServletRequest.class);
+		verify(addressStrategy).determineServerBase(any(), asked.capture());
+		assertEquals("/openmrs/ws/fhir2/R3", asked.getValue().getRequestURI());
 	}
 
 	private String baseUrlFor(String fhirVersion) {

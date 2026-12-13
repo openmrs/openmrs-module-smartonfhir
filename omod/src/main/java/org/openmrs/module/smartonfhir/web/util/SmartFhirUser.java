@@ -25,11 +25,24 @@ public class SmartFhirUser {
 	}
 
 	/**
-	 * The {@code Practitioner} reference for a user, or null when the account has no provider record.
-	 * Reading providers runs under a proxy privilege removed immediately afterwards.
+	 * The {@code Practitioner} reference for a user, or null when there is no user. An account with an
+	 * active provider record is named by the one with the lowest provider id, the order
+	 * {@code ProviderService} lists them in; any other account by its own uuid, which FHIR2 also serves
+	 * as a {@code Practitioner}. Reading providers runs under a proxy privilege removed immediately
+	 * afterwards.
 	 */
 	public static String reference(User user) {
-		if (user == null || user.getPerson() == null) {
+		if (user == null) {
+			return null;
+		}
+
+		String providerUuid = activeProviderUuid(user);
+
+		return "Practitioner/" + (providerUuid != null ? providerUuid : user.getUuid());
+	}
+
+	private static String activeProviderUuid(User user) {
+		if (user.getPerson() == null) {
 			return null;
 		}
 
@@ -40,15 +53,15 @@ public class SmartFhirUser {
 
 			for (Provider provider : providers) {
 				if (!provider.getRetired() && provider.getUuid() != null) {
-					return "Practitioner/" + provider.getUuid();
+					return provider.getUuid();
 				}
 			}
 
 			return null;
 		}
 		catch (Exception e) {
-			// A launch that works is worth more than a claim that is nice to have.
-			log.warn("Could not resolve a Practitioner for {}; the launch will carry no fhirUser", user.getUsername(), e);
+			// A launch that works is worth more than naming the provider over the account.
+			log.warn("Could not read the providers of {}; fhirUser will name the account instead", user.getUsername(), e);
 			return null;
 		}
 		finally {

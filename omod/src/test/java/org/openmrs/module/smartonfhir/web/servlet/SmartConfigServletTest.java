@@ -96,6 +96,14 @@ public class SmartConfigServletTest {
 	}
 
 	@Test
+	public void doGet_shouldAdvertiseTheEncounterContextOnlyForAnEhrLaunch() throws Exception {
+		List<String> capabilities = (List<String>) serve(null).get("capabilities");
+
+		assertThat(capabilities, hasItem("context-ehr-encounter"));
+		assertThat(capabilities, not(hasItem("context-standalone-encounter")));
+	}
+
+	@Test
 	public void doGet_shouldAdvertiseTheKeysOnceTheyCanBeFoundAfterStartup() throws Exception {
 		// Discovery against a closed port fails at once, as it does while the authorization server is down.
 		Properties properties = new Properties();

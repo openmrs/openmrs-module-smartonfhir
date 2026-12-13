@@ -93,7 +93,7 @@ public class SmartLaunchOptionSelected extends HttpServlet {
 		String fhirUser = SmartFhirUser.reference(Context.getAuthenticatedUser());
 
 		if (fhirUser != null) {
-			claims.claim("fhirUser", fhirUser);
+			claims.claim(SmartAccessConfirmation.FHIR_USER_NAME, fhirUser);
 		}
 
 		String appToken = SmartLaunchTokens.sign(claims.build(), SmartSecretKeyHolder.getSecretKey());
