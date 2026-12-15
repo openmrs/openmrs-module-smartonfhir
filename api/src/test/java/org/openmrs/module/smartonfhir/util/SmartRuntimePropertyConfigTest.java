@@ -361,6 +361,19 @@ public class SmartRuntimePropertyConfigTest {
 	}
 
 	@Test
+	public void started_shouldResolveTheConfiguration() {
+		runtimeProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs");
+		runtimeProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://openmrs.example.org/ws/fhir2/R4");
+		new SMARTonFHIRActivator().started();
+
+		Context.setRuntimeProperties(new Properties());
+
+		SmartOAuth2Config config = SmartOAuth2ConfigHolder.getConfig();
+		assertNotNull(config);
+		assertEquals("https://kc.example.org/realms/openmrs", config.getIssuer());
+	}
+
+	@Test
 	public void started_shouldResolveTheLaunchSecret() {
 		runtimeProperty(SmartSecretKeyHolder.SECRET_RUNTIME_PROPERTY, SECRET);
 		new SMARTonFHIRActivator().started();
