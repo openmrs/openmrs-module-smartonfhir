@@ -421,8 +421,8 @@ automatically. Values are redacted; the shape is real.
 302 /openmrs/ms/smartEhrLaunchServlet?appId=64b26639-…&patientId=c3ab5d9b-…
 302 http://localhost:3000/?iss=…%2Fws%2Ffhir2%2FR4&launch=<handle>
 302 …/openid-connect/auth?client_id=smartClient&response_type=code&aud=…&code_challenge_method=S256&launch=<handle>
-302 /openmrs/smartonfhir/smartAccessConfirmation?token=…%26app-token%3D%7BAPP_TOKEN%7D&launch=<handle>
-302 …/realms/openmrs/login-actions/authenticate?session_code=…&app-token=<signed token>
+302 /openmrs/smartonfhir/smartAccessConfirmation?token=…%26app_token%3D%7BAPP_TOKEN%7D&launch=<handle>
+302 …/realms/openmrs/login-actions/authenticate?session_code=…&app_token=<signed token>
 200 http://localhost:3000/?state=…&code=<authorisation code>
 ```
 
@@ -455,7 +455,7 @@ Five minutes, signed with the secret shared with Keycloak. Keycloak's side leave
 ```java
 // SmartLaunchAccessAuthenticator, in the Keycloak plugin
 final String actionUrl = context.getActionUrl(context.generateAccessCode()).toString();
-final String submitUrl = actionUrl + "&app-token={APP_TOKEN}";
+final String submitUrl = actionUrl + (actionUrl.contains("?") ? "&" : "?") + "app_token={APP_TOKEN}";
 ```
 
 and OpenMRS fills it:
@@ -492,7 +492,7 @@ The realm the distribution ships tries alternatives in order and stops at the fi
 SMART browser flow
   REQUIRED     smart-audience-validator          ← aud is always checked
   REQUIRED     SMART authentication
-                 ALTERNATIVE  smart-access-authenticator    ← OpenMRS vouching, by app-token
+                 ALTERNATIVE  smart-access-authenticator    ← OpenMRS vouching, by app_token
                  ALTERNATIVE  auth-cookie                   ← an existing Keycloak session
                  ALTERNATIVE  SMART forms  →  smart-username-password-form, smart-application-authenticator
 ```
