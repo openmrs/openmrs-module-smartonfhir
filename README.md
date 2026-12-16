@@ -37,7 +37,7 @@ rather than from the access token's claims.
 
 | | |
 |---|---|
-| Standalone launch with patient selection | Works. Walked end to end in a browser. |
+| Standalone launch with patient selection | Works in a browser with no Keycloak session. Walked end to end in a browser. After an earlier launch in the same browser, it skips the picker and reuses that launch's patient; see [known gaps](#known-gaps-in-this-repo). |
 | EHR launch | Works. The launch endpoint issues a handle and redirects to the app; the chart affordance that calls it belongs to the frontend, not here. |
 | Bearer-token access to the FHIR API | Works. Tokens verified against the authorization server's published keys. |
 | Discovery document | Served, with the fields SMART 2.x requires. |
@@ -357,7 +357,7 @@ There are two ways an app can start.
 | | Starts from | Does the clinician log in? |
 |---|---|---|
 | **EHR launch** | A patient's chart in OpenMRS | No. They are already signed in, and OpenMRS vouches for them. |
-| **Standalone launch** | The app itself, opened cold | Yes, at Keycloak, with their OpenMRS password. |
+| **Standalone launch** | The app itself, opened cold | Yes, at Keycloak, with their OpenMRS password, unless the browser already holds a Keycloak session. |
 
 ### EHR launch: from a patient's chart
 
@@ -501,8 +501,11 @@ An EHR launch carries a handle, so `smart-access-authenticator` handles it, even
 already exists, and the forms are never reached. A standalone launch has no handle, so that
 authenticator steps aside, and the form runs unless `auth-cookie` finds a Keycloak session first.
 
-To see the login form while developing, use a private window: after any launch, Keycloak leaves a
-`KEYCLOAK_IDENTITY` cookie, and `auth-cookie` then skips the form on a standalone launch.
+After any launch, Keycloak leaves a `KEYCLOAK_IDENTITY` cookie. A standalone launch in that browser is
+then accepted by `auth-cookie`. It skips the login form and the patient picker, which sits behind the
+forms, and the app receives the patient the earlier launch chose, as
+[known gaps](#known-gaps-in-this-repo) describes. To see the login form and the picker while developing, use
+a private window.
 
 Keep `smart-access-authenticator` ahead of `auth-cookie`. With the cookie first, a second EHR launch in
 the same browser gets the previous launch's patient, as [known gaps](#known-gaps-in-this-repo) describes.
@@ -515,6 +518,10 @@ redeems the handle, so the clinician would log in and the app would then receive
 ### Standalone launch: the app opened cold
 
 Nobody is signed in, and no patient has been chosen, so both have to happen.
+
+This sequence runs only in a browser with no Keycloak session. After an earlier launch in the same
+browser, Keycloak skips both the login form and the picker, and the token response carries the earlier
+launch's patient. See [known gaps](#known-gaps-in-this-repo).
 
 ```mermaid
 sequenceDiagram
@@ -679,7 +686,7 @@ capability we do not implement fails in a way that looks like the app's fault.
 **`end_session_endpoint` is advertised.**
 Without it an app has no discoverable way to log anyone out, and ending the OpenMRS session alone leaves
 the authorization server's session intact: the next launch in that browser is granted **silently, as
-whoever launched last**.
+whoever launched last**. A standalone launch also receives the patient that earlier launch chose.
 
 **Configuration is runtime properties, not global properties.**
 Read once at startup through holders. The authorization server's identity is deployment configuration,
@@ -714,12 +721,23 @@ Listed because pretending otherwise is worse. Measured against SMART App Launch 
   is a ceiling, so advertising `permission-patient` or `permission-user` would promise a limit that is
   not kept. Enforcement belongs in FHIR2's resource providers, which expose no supported way for another
   module to contribute an interceptor.
-- **Launch context depends on the realm's flow order, which this module cannot enforce.** A launch
-  establishes fresh context only if `smart-access-authenticator` is tried before `auth-cookie`, as it is
-  in the realm the distribution ships. With the cookie first, a second launch in one browser session is
-  satisfied by the existing Keycloak session, writes no context notes, and the mapper emits what the
-  previous launch left, so an app launched from patient B's chart is handed patient A. That was
-  measured. Nothing here can detect a realm that has been reordered.
+- **A standalone launch after any earlier launch in the same browser gets that launch's patient.** The
+  realm's mapper reads the patient and visit from notes on the Keycloak user session, and `auth-cookie`
+  reuses that session. In the realm the distribution ships, `smart-access-authenticator` is tried
+  before `auth-cookie`, so an EHR launch, which carries a handle, writes fresh context. A standalone
+  launch has no handle, so it falls to `auth-cookie` ahead of the forms where the picker lives. It
+  skips the login form and the picker, and the app is handed the previous launch's patient, and its
+  encounter when that launch had one, with no prompt. A clinician who launches an app from Betty's
+  chart and then opens a standalone app in the same browser sees Betty's record. That was measured on
+  the distribution's stack. It lasts until that Keycloak session ends. Short of a change to the realm
+  or the Keycloak plugin, the mitigation is to end the Keycloak session through the advertised
+  `end_session_endpoint` before a standalone launch. The fix lies in the realm or the plugin, outside
+  this module.
+- **Launch context depends on the realm's flow order, which this module cannot enforce.** With
+  `auth-cookie` ahead of `smart-access-authenticator`, an EHR launch is also satisfied by the existing
+  Keycloak session, writes no context notes, and the mapper emits what the previous launch left, so an
+  app launched from patient B's chart is handed patient A. That was measured. Nothing here can detect a
+  realm that has been reordered.
 - **A launch abandoned at the patient picker leaves a session behind.** A standalone launch opens an
   OpenMRS session at `/ms/smartPatientSelection` so the picker can search. The launch endpoints end it,
   and a clinician who closes the tab or navigates away never reaches one, so the browser stays signed in
