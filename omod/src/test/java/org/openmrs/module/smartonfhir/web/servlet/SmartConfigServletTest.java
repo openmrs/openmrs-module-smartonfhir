@@ -14,32 +14,27 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
-import java.io.File;
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.openmrs.api.context.Context;
 import org.openmrs.module.smartonfhir.util.SmartAccessTokenVerifierHolder;
 import org.openmrs.module.smartonfhir.util.SmartOAuth2ConfigHolder;
-import org.openmrs.util.OpenmrsUtil;
 
 /**
  * The discovery document is a contract, so these assert the JSON a client receives. An endpoint
@@ -50,35 +45,31 @@ public class SmartConfigServletTest {
 
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 
-	@TempDir
-	public Path appData;
-
 	@Mock
 	private HttpServletRequest request;
 
 	@Mock
 	private HttpServletResponse response;
 
-	private String previousAppDataDirectory;
+	private Properties previousRuntimeProperties;
 
 	@BeforeEach
-	public void useATemporaryApplicationDataDirectory() {
-		previousAppDataDirectory = OpenmrsUtil.getApplicationDataDirectory();
-		OpenmrsUtil.setApplicationDataDirectory(appData.toString());
+	public void rememberTheRuntimeProperties() {
+		previousRuntimeProperties = Context.getRuntimeProperties();
 		SmartOAuth2ConfigHolder.reset();
 		SmartAccessTokenVerifierHolder.reset();
 	}
 
 	@AfterEach
 	public void restore() {
-		OpenmrsUtil.setApplicationDataDirectory(previousAppDataDirectory);
+		Context.setRuntimeProperties(previousRuntimeProperties);
 		SmartOAuth2ConfigHolder.reset();
 		SmartAccessTokenVerifierHolder.reset();
 	}
 
 	@Test
 	public void doGet_shouldNotAdvertiseIntrospectionWhenTheDeploymentHasNotStatedIt() throws Exception {
-		Map<String, Object> document = serve("");
+		Map<String, Object> document = serve(null);
 
 		assertThat(document, not(hasKey("introspection_endpoint")));
 		// A stated endpoint is still there, so the missing introspection_endpoint is not a document that failed.
@@ -89,7 +80,7 @@ public class SmartConfigServletTest {
 	@Test
 	public void doGet_shouldAdvertiseIntrospectionWhenTheDeploymentStatesIt() throws Exception {
 		Map<String, Object> document = serve(
-		    ",\"introspection_endpoint\":\"https://kc.example.org/realms/openmrs/protocol/openid-connect/token/introspect\"");
+		    "https://kc.example.org/realms/openmrs/protocol/openid-connect/token/introspect");
 
 		assertThat((String) document.get("introspection_endpoint"),
 		    is("https://kc.example.org/realms/openmrs/protocol/openid-connect/token/introspect"));
@@ -97,7 +88,7 @@ public class SmartConfigServletTest {
 
 	@Test
 	public void doGet_shouldNotAdvertisePatientConfinementOrAPickerItDoesNotHave() throws Exception {
-		List<String> capabilities = (List<String>) serve("").get("capabilities");
+		List<String> capabilities = (List<String>) serve(null).get("capabilities");
 
 		assertThat(capabilities, hasItem("launch-ehr"));
 		assertThat(capabilities, not(hasItem("permission-patient")));
@@ -108,15 +99,18 @@ public class SmartConfigServletTest {
 	@Test
 	public void doGet_shouldAdvertiseTheKeysOnceTheyCanBeFoundAfterStartup() throws Exception {
 		// Discovery against a closed port fails at once, as it does while the authorization server is down.
-		writeConfig("{\"issuer\":\"http://127.0.0.1:1/realms/openmrs\",\"audience\":\"https://openmrs.example.org\","
-		        + "\"discovery_timeout_seconds\":1}");
+		Properties properties = new Properties();
+		properties.setProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "http://127.0.0.1:1/realms/openmrs");
+		properties.setProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://openmrs.example.org");
+		configure(properties);
 		SmartConfigServlet servlet = new SmartConfigServlet();
 		servlet.init();
 
 		assertThat(get(servlet), not(hasKey("jwks_uri")));
 
-		writeConfig("{\"issuer\":\"http://127.0.0.1:1/realms/openmrs\",\"audience\":\"https://openmrs.example.org\","
-		        + "\"jwks_uri\":\"http://127.0.0.1:1/realms/openmrs/protocol/openid-connect/certs\"}");
+		properties.setProperty(SmartOAuth2ConfigHolder.JWKS_URI_PROPERTY,
+		    "http://127.0.0.1:1/realms/openmrs/protocol/openid-connect/certs");
+		configure(properties);
 		SmartAccessTokenVerifierHolder.reset();
 
 		assertThat((String) get(servlet).get("jwks_uri"),
@@ -125,9 +119,12 @@ public class SmartConfigServletTest {
 
 	@Test
 	public void doGet_shouldAdvertiseTheIssuerExactlyAsConfiguredWithATrailingSlash() throws Exception {
-		writeConfig("{\"issuer\":\"https://kc.example.org/realms/openmrs/\","
-		        + "\"audience\":\"https://openmrs.example.org/openmrs/ws/fhir2/R4\","
-		        + "\"advertised_jwks_uri\":\"https://kc.example.org/realms/openmrs/protocol/openid-connect/certs\"}");
+		Properties properties = new Properties();
+		properties.setProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs/");
+		properties.setProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://openmrs.example.org/openmrs/ws/fhir2/R4");
+		properties.setProperty(SmartOAuth2ConfigHolder.ADVERTISED_JWKS_URI_PROPERTY,
+		    "https://kc.example.org/realms/openmrs/protocol/openid-connect/certs");
+		configure(properties);
 		SmartConfigServlet servlet = new SmartConfigServlet();
 		servlet.init();
 
@@ -138,11 +135,8 @@ public class SmartConfigServletTest {
 		    is("https://kc.example.org/realms/openmrs/protocol/openid-connect/token"));
 	}
 
-	private void writeConfig(String json) throws Exception {
-		File config = appData.resolve("config").toFile();
-		assertTrue(config.mkdirs() || config.isDirectory());
-		Files.write(config.toPath().resolve(SmartOAuth2ConfigHolder.CONFIG_FILE_NAME),
-		    json.getBytes(StandardCharsets.UTF_8));
+	private void configure(Properties properties) {
+		Context.setRuntimeProperties(properties);
 		SmartOAuth2ConfigHolder.reset();
 	}
 
@@ -154,17 +148,21 @@ public class SmartConfigServletTest {
 	}
 
 	/**
-	 * Serves the document from the required fields plus whatever {@code extraConfig} adds, with the
-	 * advertised JWKS URI stated so building it never reaches the network.
+	 * Serves the discovery document from the required properties, plus an introspection endpoint when
+	 * one is given. The advertised JWKS URI is set so building it never reaches the network.
 	 */
-	private Map<String, Object> serve(String extraConfig) throws Exception {
-		File config = appData.resolve("config").toFile();
-		assertTrue(config.mkdirs() || config.isDirectory());
-		Files.write(config.toPath().resolve(SmartOAuth2ConfigHolder.CONFIG_FILE_NAME),
-		    ("{\"issuer\":\"https://kc.example.org/realms/openmrs\","
-		            + "\"audience\":\"https://openmrs.example.org/openmrs/ws/fhir2/R4\","
-		            + "\"advertised_jwks_uri\":\"https://kc.example.org/realms/openmrs/protocol/openid-connect/certs\""
-		            + extraConfig + "}").getBytes(StandardCharsets.UTF_8));
+	private Map<String, Object> serve(String introspectionEndpoint) throws Exception {
+		Properties properties = new Properties();
+		properties.setProperty(SmartOAuth2ConfigHolder.ISSUER_PROPERTY, "https://kc.example.org/realms/openmrs");
+		properties.setProperty(SmartOAuth2ConfigHolder.AUDIENCE_PROPERTY, "https://openmrs.example.org/openmrs/ws/fhir2/R4");
+		properties.setProperty(SmartOAuth2ConfigHolder.ADVERTISED_JWKS_URI_PROPERTY,
+		    "https://kc.example.org/realms/openmrs/protocol/openid-connect/certs");
+
+		if (introspectionEndpoint != null) {
+			properties.setProperty(SmartOAuth2ConfigHolder.INTROSPECTION_ENDPOINT_PROPERTY, introspectionEndpoint);
+		}
+
+		Context.setRuntimeProperties(properties);
 		SmartOAuth2ConfigHolder.reset();
 
 		StringWriter body = new StringWriter();

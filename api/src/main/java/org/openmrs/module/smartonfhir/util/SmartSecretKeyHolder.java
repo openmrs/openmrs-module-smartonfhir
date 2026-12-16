@@ -9,31 +9,30 @@
  */
 package org.openmrs.module.smartonfhir.util;
 
-import java.io.BufferedInputStream;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Paths;
 import java.util.Base64;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
-import org.openmrs.module.smartonfhir.model.SmartSecretKey;
-import org.openmrs.util.OpenmrsUtil;
+import org.openmrs.api.context.Context;
 
 @Slf4j
 public class SmartSecretKeyHolder {
 
-	private static final ObjectMapper objectMapper = new ObjectMapper();
+	/**
+	 * The runtime property the base64 secret is read from, so a container can pass it in the
+	 * environment as {@code OMRS_EXTRA_SMART_LAUNCH_SECRET}.
+	 */
+	public static final String SECRET_RUNTIME_PROPERTY = "smart.launch.secret";
 
 	private static volatile byte[] secretKey = null;
 
+	private static volatile boolean loadAttempted = false;
+
 	public static byte[] getSecretKey() {
-		if (secretKey == null) {
+		if (!loadAttempted) {
 			synchronized (SmartSecretKeyHolder.class) {
-				if (secretKey == null) {
+				if (!loadAttempted) {
 					loadSecretKey();
+					loadAttempted = true;
 				}
 			}
 		}
@@ -41,31 +40,29 @@ public class SmartSecretKeyHolder {
 		return secretKey;
 	}
 
-	private static void loadSecretKey() {
-		final File file = Paths.get(OpenmrsUtil.getApplicationDataDirectory(), "config", "smart-secret-key.json").toFile();
+	/** Discards the cached secret so the next read reloads it. */
+	static synchronized void reset() {
+		secretKey = null;
+		loadAttempted = false;
+	}
 
-		if (!file.canRead()) {
-			log.warn("No SMART launch secret at {}. The launch handshake with the authorization server cannot be "
-			        + "verified until one exists, and launches will be refused.",
-			    file.getAbsolutePath());
+	private static void loadSecretKey() {
+		final String encoded = Context.getRuntimeProperties().getProperty(SECRET_RUNTIME_PROPERTY);
+
+		if (encoded == null || encoded.isBlank()) {
+			log.warn(
+			    "No SMART launch secret: set {} in the runtime properties. The launch handshake with the "
+			            + "authorization server cannot be verified until one exists, and launches will be refused.",
+			    SECRET_RUNTIME_PROPERTY);
 			return;
 		}
 
-		try (InputStream in = new BufferedInputStream(new FileInputStream(file))) {
-			String encoded = objectMapper.readValue(in, SmartSecretKey.class).getSmartSharedSecretKey();
-
-			if (encoded == null || encoded.isBlank()) {
-				log.error("{} does not set 'smart_shared_secret_key'", file.getAbsolutePath());
-				return;
-			}
-
+		try {
 			secretKey = Base64.getDecoder().decode(encoded.trim());
 		}
-		catch (IOException e) {
-			log.error("Could not read {}", file.getAbsolutePath(), e);
-		}
 		catch (IllegalArgumentException e) {
-			log.error("The value of 'smart_shared_secret_key' in {} is not valid base64", file.getAbsolutePath(), e);
+			log.error("The runtime property {} is not valid base64, so no launch can be verified", SECRET_RUNTIME_PROPERTY,
+			    e);
 		}
 	}
 }
