@@ -18,17 +18,17 @@ Four things, and nothing else:
    app can find the authorization server and see what this deployment supports.
 2. **Verifies bearer tokens** on FHIR requests and turns a valid one into an OpenMRS session for the
    duration of that single request.
-3. **Carries a launch through patient selection** — it accepts the authorization server's launch
+3. **Carries a launch through patient selection**: it accepts the authorization server's launch
    token, establishes a session from it, and hands the clinician's choice of patient back, signed.
 4. **Records which apps may be launched** from a patient chart, and starts an EHR launch against one.
 
 **It does not issue tokens and does not hold user credentials.** Anything here that looks like
 authentication is either verifying somebody else's token or converting a token this server itself
-signed into a session. It also reads and writes no clinical data — every FHIR resource comes from
+signed into a session. It also reads and writes no clinical data: every FHIR resource comes from
 FHIR2.
 
-Nothing in it is specific to any one app. Any SMART client — a risk dashboard, a growth chart, a
-reporting tool — gets the same launch, the same patient selection and the same FHIR access with no
+Nothing in it is specific to any one app. Any SMART client (a risk dashboard, a growth chart, a
+reporting tool) gets the same launch, the same patient selection and the same FHIR access with no
 change here. If you are writing one, the discovery document tells it everything it needs; on its own
 side it has to send `aud`, use PKCE with `S256`, and read launch context from the token response
 rather than from the access token's claims.
@@ -41,9 +41,9 @@ rather than from the access token's claims.
 | EHR launch | Works. The launch endpoint issues a handle and redirects to the app; the chart affordance that calls it belongs to the frontend, not here. |
 | Bearer-token access to the FHIR API | Works. Tokens verified against the authorization server's published keys. |
 | Discovery document | Served, with the fields SMART 2.x requires. |
-| EHR launch with encounter context | Works — the EHR names the visit and the token response carries it back as `encounter` — but not advertised, because no environment walks it. |
+| EHR launch with encounter context | Works, and advertised as `context-ehr-encounter`. The EHR names the visit, and the token response carries it back as `encounter`. |
 | Standalone launch with visit selection | Refused with `501`. Choosing a visit needs a screen, and the RefApp 2.x one went with that UI. |
-| Granular (v2) scope enforcement | Not implemented. Scopes are parsed and advertised, never enforced — enforcement belongs in FHIR2's resource providers. |
+| Granular (v2) scope enforcement | Not implemented. Scopes are parsed and advertised, never enforced; enforcement belongs in FHIR2's resource providers. |
 | Backend Services (`client_credentials`) | Not implemented. |
 
 ## Requirements
@@ -54,10 +54,11 @@ rather than from the access token's claims.
 | Java runtime | 17 or newer | Bytecode target is 17 (`maven.compiler.release`); also built on 21 |
 | fhir2 | 4.2.0 | `provided`; serves every FHIR resource |
 | authentication | 2.3.0 | `provided`; owns the bearer scheme's registration |
-| An authorization server | — | Must implement the SMART App Launch extensions: `aud`, PKCE S256, and launch context in the token response. Keycloak 26 with the OpenMRS SMART authenticator plugin is what this is built and tested against. |
+| webservices.rest | 3.5.0 | `provided`; serves the `smartapp` resource |
+| An authorization server | None | Must implement the SMART App Launch extensions: `aud`, PKCE S256, and launch context in the token response. Keycloak 26 with the OpenMRS SMART authenticator plugin is what this is built and tested against. |
 
 Bundled libraries are kept to a minimum, because every jar a module packages can collide with another
-module's copy. **`nimbus-jose-jwt` (9.48) is the only third-party jar the omod ships** — verified with
+module's copy. **`nimbus-jose-jwt` (9.48) is the only third-party jar the omod ships**. Verified with
 `mvn dependency:list`. Token verification needs it and the platform does not provide it. Everything
 else, Caffeine and Lombok included, is `provided`.
 
@@ -68,17 +69,18 @@ mvn clean install
 cp omod/target/smartonfhir-2.0.0-SNAPSHOT.omod ~/openmrs/modules/
 ```
 
-Requires JDK 17 or newer to build. Then configure it — an unconfigured module starts, logs one line,
-and leaves every SMART endpoint dark.
+Requires JDK 17 or newer to build. Then configure it. An unconfigured module starts and logs warnings and
+errors saying what is missing. The discovery document then answers `503`, bearer tokens are refused
+and no launch can complete. The app registry at `/ws/rest/v1/smartapp` still works, so apps can be
+registered before the authorization server is configured.
 
 ## Configuration
 
 Everything is a runtime property. There are no configuration files of this module's own: a deployment
 configures it the way it configures OpenMRS, in `openmrs-runtime.properties`, and a container needs no
-volume for any of it. A misspelled property is not applied, and for the app registry it is also
-reported — see *When an app does not appear* below.
+volume for any of it. A misspelled property is not applied, and nothing reports it.
 
-### 1. `smart.issuer` and the rest — the authorization server
+### 1. `smart.issuer` and the rest: the authorization server
 
 `smart.issuer` and `smart.audience` are both **required**. Without both, nothing is served: the
 discovery document is withheld rather than answered with guesses, and tokens are refused rather than
@@ -98,15 +100,20 @@ smart.allowed.clock.skew.seconds=30
 | `smart.jwks.uri` | Where this server fetches signing keys. Defaults to the issuer's advertised `jwks_uri`. |
 | `smart.advertised.jwks.uri` | What apps are *told*, for when that differs from the above. |
 | `smart.username.claim` | The claim naming the OpenMRS user. Defaults to `preferred_username`. |
-| `smart.allowed.clock.skew.seconds` | Skew tolerated on `exp` and `nbf`. Defaults to 30. A value that is not a whole number is refused, and the default stands. |
-| `smart.authorization.endpoint`, `smart.token.endpoint`, `smart.revocation.endpoint`, `smart.registration.endpoint`, `smart.end.session.endpoint` | Optional. Derived from the issuer using OpenID Connect's conventional paths when absent. |
+| `smart.allowed.clock.skew.seconds` | Skew tolerated on `exp` and `nbf`. Defaults to 10. A value that is not a whole number of zero or more is refused, and the default stands. |
+| `smart.signature.algorithms` | Space-separated signature algorithms accepted on access tokens. Defaults to the asymmetric ones, `RS256` to `PS512`. A symmetric algorithm named here is ignored, and if nothing asymmetric is left the default stands. |
+| `smart.discovery.timeout.seconds` | How long to wait on the issuer's discovery document, for the connection and again for the read. Defaults to 10; from 1 to 2147483. |
+| `smart.jwks.cache.seconds` | How long fetched signing keys are cached. Unset or 0 keeps the nimbus default of five minutes; a value under 45 is raised to 45. |
+| `smart.authorization.endpoint`, `smart.token.endpoint`, `smart.revocation.endpoint`, `smart.end.session.endpoint` | Optional. Derived from the issuer using Keycloak's paths, `<issuer>/protocol/openid-connect/*`, when absent. |
+| `smart.registration.endpoint` | Optional, and never derived. Advertised as `registration_endpoint` only when set. |
+| `smart.launch.patientSelectionRoute` | Where a launch that needs a patient chosen is sent, under the webapp's context path. Defaults to `/spa/smart/select-patient`, the route the SMART app launch frontend module registers. Its name is matched ignoring case, since the reference application image lower-cases what it maps. |
 | `smart.introspection.endpoint` | Optional, and never derived. Introspection needs a confidential client; advertising a derived one told every public app about an endpoint it would be refused. State it only where such a client exists. |
 
 `smart.advertised.jwks.uri` exists for the case where the authorization server has two names: this
 module fetches keys server-to-server and may use a container-internal address, while an app reads the
 discovery document from outside and needs one its browser can resolve.
 
-### 2. `smart.launch.secret` — the launch signing secret
+### 2. `smart.launch.secret`: the launch signing secret
 
 A base64 secret shared with the authorization server, used to sign the launch tokens the two exchange.
 Without a usable key no launch can complete, and the module says so rather than proceeding.
@@ -128,7 +135,7 @@ Keep it out of anything you commit. On the reference application image it is
 
 Which apps may be launched from a chart, and where each one's launch is sent. A launch names an app by
 uuid and the address is looked up server-side; **an app this deployment has not registered cannot be
-launched at all.** That is the point — the launch URL used to come from a request parameter, which made
+launched at all.** That is the point: the launch URL used to come from a request parameter, which made
 the launch endpoint an open redirector for single-use launch handles.
 
 Apps live in the database, not in configuration, and are managed over REST at
@@ -148,7 +155,7 @@ curl -u admin:Admin123 -X POST http://localhost/openmrs/ws/rest/v1/smartapp \
 launch asking for something else is refused. `clientId` is recorded so a deployment can tell which
 Keycloak registration an app belongs to; the launch does not use it, since the app presents its own.
 
-A registration that could not be launched is refused with `400` rather than stored — no name, no launch
+A registration that could not be launched is refused with `400` rather than stored: no name, no launch
 URL, a launch URL that is not `http` or `https`, an unknown launch context, or a name another app
 already holds. So an app never appears in a chart menu and then fails when chosen.
 
@@ -156,16 +163,24 @@ Reading the list needs *Get SMART Apps*; registering, editing and retiring need 
 `GET` with no `includeAll` omits retired apps, so retiring one takes it out of the menu while keeping
 the record.
 
-Neither privilege is granted to anything when the module installs. OpenMRS creates them on startup, but
-who holds them is the deployment's decision, so on a fresh install nobody can read the registry except a
-superuser, and a clinician sees no launch action at all. Grant them in the legacy admin UI under
-**Administration -> Manage Roles**: open the role your clinicians hold and add *Get SMART Apps*. In the
-reference application the clinical roles inherit from *Privilege Level: High*, so granting it there
-reaches all of them at once rather than role by role. A user picks the change up at their next login,
-since roles are read when they authenticate.
+This module grants neither privilege to any role. OpenMRS creates them on startup. Who then holds them
+depends on what else the deployment runs:
 
-Keep *Manage SMART Apps* to whoever administers the deployment. It is what allows an app to be registered
-or pointed at a different launch URL, so a role that holds it can decide where a launch is sent.
+- **With the EMR API module (emrapi), as on the reference application,** both privileges are granted
+  for you. emrapi adds every API privilege to *Privilege Level: Full*, and every one outside its own list
+  of unsafe privileges to *Privilege Level: High*, each time OpenMRS starts. Neither SMART privilege is on
+  that list, so *Privilege Level: High* holds both, and so does every role that inherits from it,
+  clinical roles included. A clinician can then not only launch apps but also register one or change
+  where its launch is sent. Removing *Manage SMART Apps* from *Privilege Level: High* does not last,
+  since emrapi adds it back at the next start. This is emrapi's behaviour and not in this module's
+  control.
+- **Without emrapi,** nobody holds either privilege on a fresh install, so only a superuser can read the
+  registry and a clinician sees no launch action at all. Grant *Get SMART Apps* in the legacy admin UI
+  under **Administration -> Manage Roles**, on the role your clinicians hold. A user picks the change up
+  at their next login, since roles are read when they authenticate.
+
+*Manage SMART Apps* is what allows an app to be registered or pointed at a different launch URL, so a
+role that holds it can decide where a launch is sent.
 
 The database rather than configuration because a registry that needs a restart to change is a registry
 nobody maintains: runtime properties are read once at startup, and five keys per app does not scale
@@ -190,12 +205,18 @@ edited by hand: it takes every variable named `OMRS_EXTRA_<NAME>`, drops the pre
 rest and turns `_` into `.`, then turns any resulting `..` back into `_`. So `OMRS_EXTRA_SMART_ISSUER`
 arrives as `smart.issuer`, and a property that genuinely contains an underscore is written `__`.
 
-`smart.issuer` and `smart.audience` are both required. The startup log names the properties it applied,
-so check there when a value is not the one you expected:
+`smart.issuer` and `smart.audience` are both required. A missing one, or a value refused as out of
+range, is logged at WARN or ERROR when the module starts, and those lines appear at OpenMRS's default
+log levels. When the configuration is usable, the module also logs which properties it applied:
 
 ```
 SMART on FHIR configured for issuer https://... and audience https://..., from smart.issuer, smart.audience, smart.advertised.jwks.uri
 ```
+
+That line is INFO, and OpenMRS logs `org.openmrs` at WARN by default, so it is not written. Adding
+`org.openmrs.module.smartonfhir:info` to the `log.level` global property did not bring it back on
+OpenMRS 2.8.8: that setting was not yet applied when the module started. To confirm a configuration,
+read `/.well-known/smart-configuration` instead, which answers `503` until one is usable.
 
 This module reads no configuration file, so there is no second place to look and no layering rule to
 remember. That was not always true: the authorization server used to be `config/smart-oauth2.json` with
@@ -235,21 +256,22 @@ In `openmrs-runtime.properties`. Without this, every FHIR request carrying a SMA
 with nothing to say why:
 
 ```properties
-authentication.scheme=smartBearer
-authentication.scheme.smartBearer.type=org.openmrs.module.smartonfhir.web.smart.SmartBearerTokenAuthenticationScheme
+authentication.scheme=smartbearer
+authentication.scheme.smartbearer.type=org.openmrs.module.smartonfhir.web.smart.SmartBearerTokenAuthenticationScheme
 ```
 
-The id is yours to choose. What has to match is the two keys — `authentication.scheme=<id>` and
-`authentication.scheme.<id>.type` — and nothing else: `DelegatingAuthenticationScheme.authenticate()`
-asks for the configured scheme with no argument, so the id inside the credentials is never used to route
-and need not equal `SmartBearerCredentials.SCHEME_ID`. Lower case is the safer choice, since these two
-keys can then come from `OMRS_EXTRA_*`, and they are the only authentication properties this module
-needs — it asks for no whitelist, so a deployment's `authentication.whiteList` remains whatever that
+The id is yours to choose. What has to match is the id in `authentication.scheme=<id>` and in every
+`authentication.scheme.<id>.*` key, and the authentication module matches those keys case-sensitively.
+The id inside the credentials is never used to route: `DelegatingAuthenticationScheme.authenticate()`
+asks for the configured scheme with no argument, so it need not equal the `smartBearer` that
+`SmartBearerTokenFilter` puts there. Lower case is the safer choice, since these keys can then come from
+`OMRS_EXTRA_*`, which lower-cases what it maps. They are the only authentication properties this module
+needs. It asks for no whitelist, so a deployment's `authentication.whiteList` remains whatever that
 deployment wants it to be.
 
 **This makes the scheme primary for every `Context.authenticate` call in the deployment, not only for
 SMART ones.** The authentication module has one scheme, chosen by that property, and does not route by
-credential type — which is the only reason this module needs the slot at all. Non-SMART credentials are
+credential type, which is the only reason this module needs the slot at all. Non-SMART credentials are
 passed on:
 
 ```properties
@@ -257,7 +279,7 @@ passed on:
 authentication.scheme.smartbearer.config.delegate=<the id of your previous scheme>
 ```
 
-Unset, the delegate is a plain `UsernamePasswordAuthenticationScheme` — which is exactly what the
+Unset, the delegate is a plain `UsernamePasswordAuthenticationScheme`, which is exactly what the
 authentication module itself falls back to when `authentication.scheme` is blank, so a deployment that
 had not configured a scheme loses nothing. **A deployment that had one must name it here**, or setting
 `authentication.scheme` to this scheme silently replaces it with username and password.
@@ -273,7 +295,8 @@ audit trail rather than a session assembled by hand.
 curl -s https://openmrs.example.org/openmrs/ws/fhir2/R4/.well-known/smart-configuration | jq .
 ```
 
-A `503` means the configuration was not read — check the log for the line written at startup. A `200`
+A `503` means the configuration was not usable. Check the log for the WARN or ERROR line written at
+startup. A `200`
 should name your issuer, and its `capabilities` should list `launch-standalone`.
 
 ## Endpoints this module adds
@@ -282,10 +305,10 @@ should name your issuer, and its `capabilities` should list `launch-standalone`.
 |---|---|
 | `GET <fhir base>/.well-known/smart-configuration` | The discovery document. Public. Also served directly at `/ms/smartConfig`. |
 | `/ws/rest/v1/smartapp` | The registered apps, as a REST resource: `GET` the list a chart menu reads, `POST` to register, `DELETE` to retire. `GET` needs *Get SMART Apps*; writing needs *Manage SMART Apps*. The default representation omits each app's launch URL and client id. |
-| `GET /ms/smartEhrLaunchServlet?appId={uuid}&patientId=[&visitId=]` | Starts an EHR launch, the app named by its uuid. Requires a session. Redirects to the app's `launchUrl` with `iss` and `launch` appended. |
-| `GET /ms/smartPatientSelection?token=` | Where the authorization server sends a launch that needs a patient chosen. Authenticates from the launch token, then redirects to the picker. |
+| `GET /ms/smartEhrLaunchServlet?appId={uuid}&patientId=&visitId=` | Starts an EHR launch, the app named by its uuid. Takes `patientId` for an app whose launch context is `patient`, and `visitId` for one whose context is `encounter`; a `patientId` sent with a visit must be that visit's patient. Requires a session and *Get SMART Apps*. Redirects to the app's `launchUrl` with `iss` and `launch` appended. |
+| `GET /ms/smartPatientSelection?token=[&appName=]` | Where the authorization server sends a launch that needs a patient chosen. Authenticates from the launch token, then redirects to the picker at `smart.launch.patientSelectionRoute`. An `appName` is passed through so the picker can name the app asking. |
 | `GET /ms/smartLaunchOptionSelected?token=&patientId=` | Records the clinician's choice, signs it, and hands back to the authorization server. |
-| `GET /ms/smartAccessConfirmation?token=` | The launch-access confirmation screen, ported from 1.x. |
+| `GET /ms/smartAccessConfirmation?token=&launch=` | Where the authorization server sends an EHR launch. Renders nothing: it redeems the launch handle, signs who is launching and for which patient, and redirects back to the authorization server with that token. Also reached at `/smartonfhir/smartAccessConfirmation`. |
 | filter on `/ws/fhir2*` | Verifies a `Bearer` token and authenticates the request. Also the CORS headers the FHIR API needs. |
 
 ## How a launch works
@@ -324,7 +347,7 @@ sequenceDiagram
     Note over O: Issues a one-time handle,<br/>remembering: doctor + Betty
     O-->>A: Opens the app, passing iss + launch
     A->>K: Asks to be authorised (PKCE, aud)
-    K-->>O: "Who is this?" — come back with {APP_TOKEN}
+    K-->>O: "Who is this?": come back with {APP_TOKEN}
     Note over O: Reads its own session cookie:<br/>this is doctor
     O-->>K: A signed token: "doctor, looking at Betty"
     K-->>A: An authorisation code
@@ -384,12 +407,18 @@ A step-by-step version with screenshots lives in the
 <details>
 <summary>What the signed token contains, and the code that makes it</summary>
 
-Decoded from a real launch:
+Its shape, as `SmartAccessConfirmation` builds it:
 
 ```json
 { "alg": "HS256" }
-{ "sub": "doctor", "patient": "c3ab5d9b-…", "iat": 1786648219, "exp": 1786648519 }
+{ "sub": "doctor", "patient": "c3ab5d9b-…", "fhirUser": "Practitioner/…", "iat": 1786648219, "exp": 1786648519 }
 ```
+
+An encounter launch adds `visit`, the visit's uuid. `fhirUser` names the clinician's active provider
+record, the one with the lowest id when there are several, or else their user account, which FHIR2 also
+serves as a `Practitioner`. It is left out when the clinician's providers cannot be read. The token
+from a standalone launch, signed by `SmartLaunchOptionSelected`, carries `patient` and `fhirUser` the
+same way but no `sub`.
 
 Five minutes, signed with the secret shared with Keycloak. Keycloak's side leaves the blank:
 
@@ -403,12 +432,20 @@ and OpenMRS fills it:
 
 ```java
 // SmartAccessConfirmation
-SmartSession session = new SmartLaunchContextService()
+SmartSession smartSession = new SmartLaunchContextService()
         .redeem(launchId, SmartLaunchContextService.identify(user));   // one use, by its owner only
 
 JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
         .subject(SmartLaunchContextService.identify(user));            // system_id when there is no username
-claims.claim(PATIENT_NAME, session.getPatientUuid());
+
+if (smartSession.getPatientUuid() != null) {
+    claims.claim(PATIENT_NAME, smartSession.getPatientUuid());
+}
+if (smartSession.getVisitUuid() != null) {
+    claims.claim(VISIT_NAME, smartSession.getVisitUuid());
+}
+
+claims.claim(FHIR_USER_NAME, SmartFhirUser.reference(user));          // Nimbus leaves a null one out
 ```
 
 `identify()` falls back to `system_id` because OpenMRS's own `admin` account has no username. Sign a
@@ -474,7 +511,7 @@ Two things here are less obvious than they look.
 a federation provider, so there is one account and one place to disable it.
 
 **The launch cannot land on the picker's web address directly.** The O3 app shell refuses to render any
-page until a session exists, and redirects to the login page instead — which throws away the launch
+page until a session exists, and redirects to the login page instead, which throws away the launch
 token in the URL. So Keycloak is pointed at a small OpenMRS endpoint that creates the session first,
 then forwards to the picker.
 
@@ -482,10 +519,9 @@ then forwards to the picker.
 <summary>The redirect that made this necessary</summary>
 
 ```java
-// SmartPatientSelectionServlet — reached only after the filter authenticated from the token
-StringBuilder target = new StringBuilder(request.getContextPath())
-        .append("/spa/smart/select-patient")
-        .append("?token=").append(URLEncoder.encode(token, "UTF-8"));
+// SmartPatientSelectionServlet: reached only after the filter authenticated from the token
+StringBuilder target = new StringBuilder(request.getContextPath()).append(patientSelectionRoute())
+        .append("?token=").append(URLEncoder.encode(token, StandardCharsets.UTF_8.name()));
 response.sendRedirect(target.toString());
 ```
 
@@ -532,7 +568,7 @@ preferred_username: doctor
 nobody, so the module logs that case with the remedy.
 
 ```java
-processor.setJWSKeySelector(new JWSVerificationKeySelector<>(PERMITTED_ALGORITHMS, keySource));
+processor.setJWSKeySelector(new JWSVerificationKeySelector<>(permittedAlgorithms(config), keySource));
 List<String> required = Arrays.asList("exp", "iss", "aud");
 JWTClaimsSet expected = new JWTClaimsSet.Builder().issuer(config.getIssuer()).build();
 DefaultJWTClaimsVerifier<SecurityContext> verifier =
@@ -541,7 +577,8 @@ verifier.setMaxClockSkew(config.getAllowedClockSkewSeconds());
 ```
 
 - **Asymmetric signatures only.** Accepting an HMAC would mean accepting a token signed with a secret
-  this module also holds.
+  this module also holds. `smart.signature.algorithms` can narrow the list but cannot add a symmetric
+  algorithm to it.
 - **`exp` is required**, not merely honoured when present.
 - **`aud` is membership, not equality** (RFC 7519 §4.1.3). Keycloak issues multi-audience tokens, and
   exact matching rejected them.
@@ -560,7 +597,7 @@ The launch and token mechanics are above; these are the rest.
 exactly one bean. Registering ours as `@Component` silently disabled the authentication module with
 `Multiple authentication schemes overrides`. `webModuleApplicationContext.xml` therefore excludes
 `AuthenticationScheme` from the component scan, and the scheme is registered through the authentication
-module's configuration instead — `AuthenticationConfig.getAuthenticationScheme()` reads
+module's configuration instead: `AuthenticationConfig.getAuthenticationScheme()` reads
 `authentication.scheme`, then instantiates `authentication.scheme.<id>.type` reflectively and calls
 `configure()` with the `…config.*` subset. Nothing in this module reads those properties.
 
@@ -568,11 +605,11 @@ module's configuration instead — `AuthenticationConfig.getAuthenticationScheme
 The authentication module's filter is mapped to every URL, but it collects credentials, redirects to a
 login page and consults `authentication.whiteList` only when the active scheme extends that base; for any
 other scheme it passes the request straight down the chain. This scheme has no interactive login to
-drive — the bearer header is read by `SmartBearerTokenFilter`, scoped to the FHIR paths. It did extend
+drive: the bearer header is read by `SmartBearerTokenFilter`, scoped to the FHIR paths. It did extend
 that base once, returning no credentials and a null challenge URL on the assumption that a null
 challenge URL reads as "carry on". It does not: the filter falls through to the whitelist and, for
 anything not listed, calls `sendRedirect(null)`, which was measured as a redirect loop on the OpenMRS
-root. That is why registering this scheme used to require `authentication.whiteList=/*` — switching the
+root. That is why registering this scheme used to require `authentication.whiteList=/*`. Switching the
 module's gatekeeping off for the whole webapp to accommodate a scheme that never wanted it on. It now
 implements `ConfigurableAuthenticationScheme`, which is all the module needs to instantiate and
 configure it, and asks nothing of the whitelist. What the base class did around authentication is kept:
@@ -581,29 +618,31 @@ events from.
 
 **A launch does not leave a session behind.**
 A standalone launch must sign the clinician in so they can search for a patient. That session used to
-outlive the launch, leaving the browser holding a privileged session no visible logout would end — on a
-shared workstation, the next person's session. `SmartLaunchOptionSelected` ends it at hand-off, but only
-when the bypass filter created it, identified by a marker. A clinician already signed in keeps their own
-session, which predates the launch and is not the launch's to end.
+outlive the launch, leaving the browser holding a privileged session no visible logout would end; on a
+shared workstation, the next person's session. `SmartLaunchOptionSelected` and `SmartAccessConfirmation`
+now end it when they finish, whatever the outcome, and the bypass filter ends it on any request it sees
+for a path off its list. Each ends a session only when the bypass filter created it, identified by a
+marker. A clinician already signed in keeps their own session, which predates the launch and is not the
+launch's to end.
 
 **Ending it does not invalidate the session container.**
 `Context.logout()` and remove the marker; do **not** call `session.invalidate()`. Invalidating leaves
 the browser holding a cookie for a session that no longer exists, and OpenMRS then answers `401` with
-an HTML error page to the next request presenting it — including the session endpoint the frontend
+an HTML error page to the next request presenting it, including the session endpoint the frontend
 polls, which expects `200` with `authenticated: false`.
 
 **The discovery document is a contract, not a wish list.**
-`SmartConfigServlet.CAPABILITIES` lists only what has been walked end to end. `launch-standalone` and
-`context-standalone-patient` were absent until the flow completed in a browser; `permission-v2` is
-still absent. An app that trusts a capability we do not implement fails in a way that looks like the
-app's fault.
+`SmartConfigServlet.CAPABILITIES` leaves out what this module does not do. The `permission-*` entries
+are absent because granted scopes are not enforced, and `context-standalone-encounter` because a
+standalone launch has no visit picker and answers an encounter launch with `501`. An app that trusts a
+capability we do not implement fails in a way that looks like the app's fault.
 
 **`end_session_endpoint` is advertised.**
 Without it an app has no discoverable way to log anyone out, and ending the OpenMRS session alone leaves
-the authorization server's session intact — the next launch in that browser is granted **silently, as
+the authorization server's session intact: the next launch in that browser is granted **silently, as
 whoever launched last**.
 
-**Configuration is files, not global properties.**
+**Configuration is runtime properties, not global properties.**
 Read once at startup through holders. The authorization server's identity is deployment configuration,
 not something to edit in a running system's settings UI.
 
@@ -613,13 +652,13 @@ signed with a key this module does not hold. It reads `launchType`, which only d
 for a visit. The nested token that establishes *who the user is* is verified against the shared secret.
 
 **User lookup runs under a proxy privilege.**
-`getUserByUsername` is `@Authorized("Get Users")`, so during authentication — before anyone is
-authenticated — it threw and made a real user look nonexistent. The lookup is wrapped in
+`getUserByUsername` is `@Authorized("Get Users")`, so during authentication, before anyone is
+authenticated, it threw and made a real user look nonexistent. The lookup is wrapped in
 `addProxyPrivilege`/`removeProxyPrivilege` with the removal in a `finally`.
 
 **The bypass filter keeps two lists that must agree.**
 Its servlet mappings decide which requests it sees; its `validUrls` init-param decides which of those
-may present a launch token. A URL in only one fails silently — mapped but not valid means the token is
+may present a launch token. A URL in only one fails silently: mapped but not valid means the token is
 refused, valid but not mapped means the filter never runs. `ModuleResourcesTest` asserts they agree, and
 that the filter never sits in front of the session endpoint O3 logs in through.
 
@@ -638,13 +677,12 @@ Listed because pretending otherwise is worse. Measured against SMART App Launch 
 - **Launch context depends on the realm's flow order, which this module cannot enforce.** A launch
   establishes fresh context only if the SMART authenticator is tried before `auth-cookie`. With the
   cookie first, a second launch in one browser session is satisfied by the existing Keycloak session,
-  writes no context notes, and the mapper emits what the previous launch left — so an app launched from
+  writes no context notes, and the mapper emits what the previous launch left, so an app launched from
   patient B's chart is handed patient A. That was measured, and the fix is in the realm, which lives in
   the distribution. Nothing here can detect a realm that has been reordered.
-- **Encounter context is not advertised.** An EHR launch naming a visit does return it as `encounter`,
-  but no environment exercises it, and a capability nothing walks is one nobody notices breaking. A
-  standalone launch asking for `launch/encounter` is refused with 501 regardless, because choosing a
-  visit needs a screen that went with the RefApp 2.x UI.
+- **Standalone encounter launch is refused.** The EHR encounter context is advertised as
+  `context-ehr-encounter`, but a standalone launch asking for `launch/encounter` is refused with `501`,
+  because choosing a visit needs a screen that went with the RefApp 2.x UI.
 - **Discovery endpoints are derived Keycloak-shaped.** `SmartConfigServlet` falls back to
   `/protocol/openid-connect/*` when the configuration does not state them. Reading the issuer's own
   discovery document is the correct answer.
@@ -664,20 +702,15 @@ Listed because pretending otherwise is worse. Measured against SMART App Launch 
   only where a deployment sets `smart.introspection.endpoint`, which is the case
   where a confidential client exists to authenticate to it. `revocation_endpoint` is still derived and
   has not been measured against a public client.
-- **The launch token is decoded twice.** `SmartLaunchOptionSelected` calls `URLDecoder.decode` on a
-  value the container already decoded. It is load-bearing — the `{APP_TOKEN}` placeholder only appears
-  after the second pass — and preserved deliberately, because the chain is verified end to end around
-  it.
-- **The session-lifecycle logic has no unit test.** `Context` and `HttpSession` are static and
-  container-owned; the honest coverage is at integration level. A unit test here would mostly assert
-  that mocks were called.
-- **The 1.x servlets were ported, not redesigned.** `SmartAccessConfirmation` and
-  `SmartAppSelectorServlet` still carry 1.x assumptions.
+- **The launch token is decoded twice.** `SmartLaunchTargets.decodeLaunchTarget`, which both launch
+  servlets and the bypass filter call, runs `URLDecoder.decode` on a value the container already
+  decoded. It is load-bearing, since the `{APP_TOKEN}` placeholder only appears after the second pass,
+  and preserved deliberately, because the chain is verified end to end around it.
 
 ## Testing
 
 ```bash
-mvn clean install       # 90 tests: 81 in api, 9 in omod
+mvn clean install
 ```
 
 `api` tests cover launch-token signing and verification, the access-token verifier's accept/reject
@@ -689,21 +722,21 @@ comment contains `--` (which XML forbids, and which once stopped this module and
 the reference application down with it, leaving REST answering 404), that only dependencies it ships are
 required, and that the bypass filter's two URL lists agree.
 
-Two habits worth keeping when adding tests here. **A test must be able to fail** — every guard in this
+Two habits worth keeping when adding tests here. **A test must be able to fail**: every guard in this
 repository has been mutation-checked by reintroducing the defect and watching the test fail. Two
 assertions written during this work were vacuous and only found that way. And **test through a path
 that can see the failure**: the standalone launch once passed a full `curl` walk while being completely
 broken in every browser, because `curl` never runs the app shell.
 
 Write tests in given/when/then order, prefer `assertThat` with a Hamcrest matcher where it reads better
-than an equality assertion, and name the test after the behaviour rather than the method — a failure
+than an equality assertion, and name the test after the behaviour rather than the method: a failure
 should be legible without opening the file.
 
 ## Contributing
 
 Change only what the task requires; match the surrounding style even where you would write it
 differently. Remove the imports and helpers *your* change orphaned, and leave unrelated dead code alone
-— mention it instead. Comments earn their place by explaining why an obvious alternative is wrong, not
+and mention it instead. Comments earn their place by explaining why an obvious alternative is wrong, not
 by restating the code.
 
 Every source file carries the header from [license-header.txt](license-header.txt); add it to new files
