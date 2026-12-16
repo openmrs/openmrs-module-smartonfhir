@@ -87,13 +87,28 @@ public class SmartConfigServletTest {
 	}
 
 	@Test
-	public void doGet_shouldNotAdvertisePatientConfinementOrAPickerItDoesNotHave() throws Exception {
+	public void doGet_shouldNotAdvertisePatientConfinement() throws Exception {
 		List<String> capabilities = (List<String>) serve(null).get("capabilities");
 
 		assertThat(capabilities, hasItem("launch-ehr"));
 		assertThat(capabilities, not(hasItem("permission-patient")));
 		assertThat(capabilities, not(hasItem("permission-user")));
-		assertThat(capabilities, not(hasItem("context-standalone-patient")));
+	}
+
+	@Test
+	public void doGet_shouldAdvertiseThePatientContextForBothLaunches() throws Exception {
+		List<String> capabilities = (List<String>) serve(null).get("capabilities");
+
+		assertThat(capabilities, hasItem("context-ehr-patient"));
+		assertThat(capabilities, hasItem("context-standalone-patient"));
+	}
+
+	@Test
+	public void doGet_shouldAdvertiseTheEncounterContextOnlyForAnEhrLaunch() throws Exception {
+		List<String> capabilities = (List<String>) serve(null).get("capabilities");
+
+		assertThat(capabilities, hasItem("context-ehr-encounter"));
+		assertThat(capabilities, not(hasItem("context-standalone-encounter")));
 	}
 
 	@Test

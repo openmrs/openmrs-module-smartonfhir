@@ -10,11 +10,13 @@
 package org.openmrs.module.smartonfhir.web.servlet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -28,6 +30,7 @@ import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collections;
 
 import com.nimbusds.jwt.JWTClaimsSet;
 import org.junit.jupiter.api.AfterEach;
@@ -40,7 +43,11 @@ import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.openmrs.Person;
+import org.openmrs.Provider;
 import org.openmrs.User;
+import org.openmrs.api.APIException;
+import org.openmrs.api.ProviderService;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.smartonfhir.model.SmartOAuth2Config;
 import org.openmrs.module.smartonfhir.util.SmartLaunchContextService;
@@ -75,9 +82,11 @@ public class SmartAccessConfirmationTest {
 
 	private MockedStatic<SmartOAuth2ConfigHolder> oauth2Config;
 
+	private User clinician;
+
 	@BeforeEach
 	public void signInAClinician() {
-		User clinician = new User();
+		clinician = new User();
 		clinician.setUsername("clinician");
 
 		context = mockStatic(Context.class);
@@ -177,6 +186,43 @@ public class SmartAccessConfirmationTest {
 		assertNotNull(claims);
 		assertEquals("clinician", claims.getSubject());
 		assertEquals("patient-uuid", claims.getClaim(SmartAccessConfirmation.PATIENT_NAME));
+	}
+
+	@Test
+	public void doGet_shouldNameTheCliniciansProviderAsTheFhirUser() throws Exception {
+		clinician.setPerson(new Person());
+		Provider provider = new Provider();
+		provider.setUuid("provider-uuid");
+		ProviderService providerService = mock(ProviderService.class);
+		when(providerService.getProvidersByPerson(clinician.getPerson(), false))
+		        .thenReturn(Collections.singletonList(provider));
+		context.when(Context::getProviderService).thenReturn(providerService);
+
+		assertEquals("Practitioner/provider-uuid", signedClaims().getClaim(SmartAccessConfirmation.FHIR_USER_NAME));
+	}
+
+	@Test
+	public void doGet_shouldLeaveOutTheFhirUserWhenTheProvidersCannotBeRead() throws Exception {
+		clinician.setPerson(new Person());
+		ProviderService providerService = mock(ProviderService.class);
+		when(providerService.getProvidersByPerson(clinician.getPerson(), false))
+		        .thenThrow(new APIException("database down"));
+		context.when(Context::getProviderService).thenReturn(providerService);
+
+		JWTClaimsSet claims = signedClaims();
+
+		assertEquals("clinician", claims.getSubject());
+		assertFalse(claims.getClaims().containsKey(SmartAccessConfirmation.FHIR_USER_NAME));
+	}
+
+	@Test
+	public void doGet_shouldNameTheCliniciansAccountAsTheFhirUserWithoutAProvider() throws Exception {
+		clinician.setPerson(new Person());
+		ProviderService providerService = mock(ProviderService.class);
+		when(providerService.getProvidersByPerson(clinician.getPerson(), false)).thenReturn(Collections.emptyList());
+		context.when(Context::getProviderService).thenReturn(providerService);
+
+		assertEquals("Practitioner/" + clinician.getUuid(), signedClaims().getClaim(SmartAccessConfirmation.FHIR_USER_NAME));
 	}
 
 	@Test
@@ -302,6 +348,18 @@ public class SmartAccessConfirmationTest {
 		verify(response).sendRedirect(anyString());
 		context.verify(Context::logout, never());
 		verify(session, never()).removeAttribute(anyString());
+	}
+
+	private JWTClaimsSet signedClaims() throws Exception {
+		String target = "https://kc.example.org/realms/openmrs/login-actions/action-token?t=";
+		givenLaunch(target + "{APP_TOKEN}");
+
+		new SmartAccessConfirmation().doGet(request, response);
+
+		ArgumentCaptor<String> redirect = ArgumentCaptor.forClass(String.class);
+		verify(response).sendRedirect(redirect.capture());
+		return SmartLaunchTokens.verify(
+		    URLDecoder.decode(redirect.getValue().substring(target.length()), StandardCharsets.UTF_8.name()), SECRET);
 	}
 
 	private void givenIssuer(String issuer) {

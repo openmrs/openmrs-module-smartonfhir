@@ -28,11 +28,13 @@ public class SmartConfigServlet extends HttpServlet {
 	private static final ObjectMapper objectMapper = new ObjectMapper();
 
 	/**
-	 * The {@code permission-*} entries are absent because granted scopes are not enforced, and the
-	 * standalone contexts because there is no patient or visit picker.
+	 * The {@code permission-*} entries are absent because granted scopes are not enforced, and
+	 * {@code context-standalone-encounter} because a standalone launch has no visit picker and answers
+	 * an encounter launch with 501.
 	 */
 	private static final String[] CAPABILITIES = new String[] { "launch-ehr", "launch-standalone", "client-public",
-	        "client-confidential-symmetric", "context-ehr-patient", "context-ehr-encounter", "sso-openid-connect" };
+	        "client-confidential-symmetric", "context-ehr-patient", "context-ehr-encounter", "context-standalone-patient",
+	        "sso-openid-connect" };
 
 	private SmartConformance smartConformance;
 
