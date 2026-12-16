@@ -98,7 +98,7 @@ smart.allowed.clock.skew.seconds=30
 | `smart.issuer` | The authorization server's issuer identifier. A token whose `iss` differs is rejected. |
 | `smart.audience` | This FHIR server's base URL, as an app names it in the SMART `aud` parameter. A token must carry it in `aud`. |
 | `smart.jwks.uri` | Where this server fetches signing keys. Defaults to the issuer's advertised `jwks_uri`. |
-| `smart.advertised.jwks.uri` | What apps are *told*, for when that differs from the above. |
+| `smart.advertised.jwks.uri` | What apps are *told*, for when that differs from `smart.jwks.uri`. |
 | `smart.username.claim` | The claim naming the OpenMRS user. Defaults to `preferred_username`. |
 | `smart.allowed.clock.skew.seconds` | Skew tolerated on `exp` and `nbf`. Defaults to 10. A value that is not a whole number of zero or more is refused, and the default stands. |
 | `smart.signature.algorithms` | Space-separated signature algorithms accepted on access tokens. Defaults to the asymmetric ones, `RS256` to `PS512`. A symmetric algorithm named here is ignored, and if nothing asymmetric is left the default stands. |
@@ -152,7 +152,7 @@ curl -u admin:Admin123 -X POST http://localhost/openmrs/ws/rest/v1/smartapp \
 ```
 
 `name` and `launchUrl` are required. `launchContext` is `patient` (the default) or `encounter`, and a
-launch asking for something else is refused. `clientId` is recorded so a deployment can tell which
+registration naming anything else is refused. `clientId` is recorded so a deployment can tell which
 Keycloak registration an app belongs to; the launch does not use it, since the app presents its own.
 
 A registration that could not be launched is refused with `400` rather than stored: no name, no launch
@@ -247,7 +247,7 @@ POST rather than a silent absence:
 | `400` *is already registered* | Another app holds that name. The message says so when the holder is retired, since a retired app is absent from the list you just read. |
 | `400` *launch context must be* | Something other than `patient` or `encounter`. |
 | `403` on the POST | The user lacks *Manage SMART Apps*. |
-| `403` on the `GET`, or no launch action in the chart | The user lacks *Get SMART Apps*. Grant it to their role under Administration -> Manage Roles; see above. |
+| `403` on the `GET`, or no launch action in the chart | The user lacks *Get SMART Apps*. Grant it to their role under Administration -> Manage Roles, as *3. The launchable apps* describes. |
 | Registered, but the chart menu is empty | The frontend module has to be in the app shell, which is decided when the frontend image is built. |
 
 ### 4. Register the bearer scheme
@@ -266,8 +266,8 @@ The id inside the credentials is never used to route: `DelegatingAuthenticationS
 asks for the configured scheme with no argument, so it need not equal the `smartBearer` that
 `SmartBearerTokenFilter` puts there. Lower case is the safer choice, since these keys can then come from
 `OMRS_EXTRA_*`, which lower-cases what it maps. They are the only authentication properties this module
-needs. It asks for no whitelist, so a deployment's `authentication.whiteList` remains whatever that
-deployment wants it to be.
+needs. It asks for no whitelist, and while it is the active scheme the authentication module's filter
+does not read `authentication.whiteList`.
 
 **This makes the scheme primary for every `Context.authenticate` call in the deployment, not only for
 SMART ones.** The authentication module has one scheme, chosen by that property, and does not route by
@@ -283,6 +283,15 @@ Unset, the delegate is a plain `UsernamePasswordAuthenticationScheme`, which is 
 authentication module itself falls back to when `authentication.scheme` is blank, so a deployment that
 had not configured a scheme loses nothing. **A deployment that had one must name it here**, or setting
 `authentication.scheme` to this scheme silently replaces it with username and password.
+
+**The delegate keeps a scheme's credential check, not its web login.** The authentication module's
+filter drives the login page, the second factor, the challenge redirects and `authentication.whiteList`
+only while the active scheme is a `WebAuthenticationScheme`. This scheme is not one, so once it is
+active the filter does none of that, whatever the delegate is. The login schemes the authentication
+module ships at 2.3.0, basic and two-factor among them, are `WebAuthenticationScheme`s, so a
+deployment that relied on one for interactive login or a second factor loses that enforcement. A
+`BasicWebAuthenticationScheme` delegate still accepts a username and password passed to
+`Context.authenticate`. A `TwoFactorAuthenticationScheme` delegate refuses them, so that login fails.
 
 None of this is required by SMART App Launch. The specification asks that the FHIR server accept a
 bearer token and enforce scopes; how a token becomes an OpenMRS principal is this module's business, and
@@ -305,11 +314,12 @@ should name your issuer, and its `capabilities` should list `launch-standalone`.
 |---|---|
 | `GET <fhir base>/.well-known/smart-configuration` | The discovery document. Public. Also served directly at `/ms/smartConfig`. |
 | `/ws/rest/v1/smartapp` | The registered apps, as a REST resource: `GET` the list a chart menu reads, `POST` to register, `DELETE` to retire. `GET` needs *Get SMART Apps*; writing needs *Manage SMART Apps*. The default representation omits each app's launch URL and client id. |
-| `GET /ms/smartEhrLaunchServlet?appId={uuid}&patientId=&visitId=` | Starts an EHR launch, the app named by its uuid. Takes `patientId` for an app whose launch context is `patient`, and `visitId` for one whose context is `encounter`; a `patientId` sent with a visit must be that visit's patient. Requires a session and *Get SMART Apps*. Redirects to the app's `launchUrl` with `iss` and `launch` appended. |
+| `GET /ms/smartEhrLaunchServlet?appId={uuid}&patientId=&visitId=` | Starts an EHR launch, the app named by its uuid. Takes `patientId` for an app whose launch context is `patient`, and `visitId` for one whose context is `encounter`; a `patientId` sent with a visit must be that visit's patient. Requires a session and *Get SMART Apps*, and the clinician must be able to read that patient or visit, or the launch answers `403`. An unknown or retired `appId` answers `404`; a missing or unknown patient or visit answers `400`. Redirects to the app's `launchUrl` with `iss` and `launch` appended. |
 | `GET /ms/smartPatientSelection?token=[&appName=]` | Where the authorization server sends a launch that needs a patient chosen. Authenticates from the launch token, then redirects to the picker at `smart.launch.patientSelectionRoute`. An `appName` is passed through so the picker can name the app asking. |
 | `GET /ms/smartLaunchOptionSelected?token=&patientId=` | Records the clinician's choice, signs it, and hands back to the authorization server. |
 | `GET /ms/smartAccessConfirmation?token=&launch=` | Where the authorization server sends an EHR launch. Renders nothing: it redeems the launch handle, signs who is launching and for which patient, and redirects back to the authorization server with that token. Also reached at `/smartonfhir/smartAccessConfirmation`. |
-| filter on `/ws/fhir2*` | Verifies a `Bearer` token and authenticates the request. Also the CORS headers the FHIR API needs. |
+| filter on `/ws/fhir2`, `/ms/fhir2Servlet` and `/ms/fhir2R3Servlet` | Verifies a `Bearer` token and authenticates the request. |
+| filter on `/ws/fhir2` | Adds the CORS headers the FHIR API needs. |
 
 ## How a launch works
 
@@ -463,7 +473,7 @@ SMART browser flow
   REQUIRED     smart-audience-validator          ← aud is always checked
   REQUIRED     SMART authentication
                  ALTERNATIVE  auth-cookie                   ← an existing Keycloak session
-                 ALTERNATIVE  smart-access-authenticator    ← the vouching above
+                 ALTERNATIVE  smart-access-authenticator    ← OpenMRS vouching, by app-token
                  ALTERNATIVE  SMART forms  →  smart-username-password-form
 ```
 
@@ -591,7 +601,8 @@ verifier.setMaxClockSkew(config.getAllowedClockSkewSeconds());
 
 ## Other decisions worth knowing
 
-The launch and token mechanics are above; these are the rest.
+The launch and token mechanics are in [How a launch works](#how-a-launch-works) and
+[Reading data with the token](#reading-data-with-the-token); these are the rest.
 **The authentication scheme is not a Spring component.**
 `Context.setAuthenticationScheme()` resolves `getBean(AuthenticationScheme.class)`, which permits
 exactly one bean. Registering ours as `@Component` silently disabled the authentication module with
