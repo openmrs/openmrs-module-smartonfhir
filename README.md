@@ -592,9 +592,10 @@ A real access token, decoded:
 
 ```
 alg=RS256, kid=tURRzsLE7oUF…
-claims: aud, azp, exp, iat, iss, jti, preferred_username, scope, sid, typ
+claims: aud, azp, exp, iat, iss, jti, patient, preferred_username, scope, sid, typ
 aud   : http://localhost/openmrs/ws/fhir2/R4
 scope : openid launch profile fhirUser patient/Patient.rs
+patient: <the launch's patient uuid>
 preferred_username: doctor
 ```
 
@@ -619,9 +620,10 @@ verifier.setMaxClockSkew(config.getAllowedClockSkewSeconds());
 
 </details>
 
-> **The patient is in the token response, not in the token.** SMART 2.x hands launch context to the app
-> beside the access token, so the FHIR server never sees it. The module reads a `patient` claim that
-> never arrives, which is harmless today and listed under [known gaps](#known-gaps-in-this-repo).
+> **The patient is in the token response and in the access token.** SMART 2.x hands launch context to
+> the app beside the access token. The realm's mappers also write `patient` into the access token, and
+> `encounter` on an encounter launch, so the FHIR server receives them with the token. The
+> module reads them and does nothing with them, as listed under [known gaps](#known-gaps-in-this-repo).
 
 ## Other decisions worth knowing
 
@@ -734,10 +736,11 @@ Listed because pretending otherwise is worse. Measured against SMART App Launch 
   Sticky sessions are already required, since OpenMRS does not replicate the HTTP session either. The
   platform's cache manager is not a fix: its clustered configuration is an invalidation cache, which
   shares evictions rather than values.
-- **Launch context never reaches the resource server.** The realm's context mapper sets
-  `access.token.claim = true`, but implements only `OIDCAccessTokenResponseMapper`, so the access
-  token carries no `patient`. Every read of it in this module is therefore null. Granular scope
-  enforcement needs that fact and will have to get it another way.
+- **Launch context in the access token is read and not used.** The realm's `smart patient context`
+  and `smart encounter context` mappers set `access.token.claim = true`. So the access token carries
+  `patient`, and `encounter` on an encounter launch. `SmartAccessTokenVerifier` reads both into
+  `SmartAccessToken`, and no code outside the tests reads them back. Holding a bearer request to the
+  launch's patient is part of the gap named **Scopes are granted and not enforced**.
 - **`introspection_endpoint` is no longer advertised by default.** Introspection requires client
   authentication, and the app this project ships is a public client, which Keycloak answers `403
   {"error":"invalid_request","error_description":"Client not allowed."}`. The endpoint used to be
